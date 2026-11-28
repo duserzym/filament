@@ -1,9 +1,17 @@
 """Persistent acquisition facts and non-blocking run warnings."""
 from pathlib import Path
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtGui, QtWidgets
 
 from rawtims.readers.ionvantage_raw import raw_folder
+
+
+class _MetadataText(QtWidgets.QTextEdit):
+    """Plain selectable metadata with visual wrapping, preserving copied values."""
+
+    def text(self):
+        # Retain the panel's existing plain-text inspection interface.
+        return self.toPlainText()
 
 
 class RunInfoPanel(QtWidgets.QWidget):
@@ -11,17 +19,17 @@ class RunInfoPanel(QtWidgets.QWidget):
         super().__init__()
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
-        self.text = QtWidgets.QLabel("Open a run to see acquisition information.")
-        self.text.setWordWrap(True)
-        self.text.setMinimumWidth(0)
-        self.text.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
-        self.text.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.text)
-        layout.addStretch()
+        self.text = _MetadataText()
+        self.text.setReadOnly(True)
+        self.text.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.text.setAccessibleName("Run information")
+        self.text.setWordWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.text.setPlainText("Open a run to see acquisition information.")
+        layout.addWidget(self.text, 1)
 
     def update_run(self, analysis, raw_reason="Checking raw acquisition method…"):
         if analysis is None:
-            self.text.setText("Open a run to see acquisition information.")
+            self.text.setPlainText("Open a run to see acquisition information.")
             return
         run, meta = analysis.run, analysis.run.metadata
         imports = sorted({op['label'] for op in analysis._history_view() if op.get('label', '').startswith('Imported from Tripoli project ')})
@@ -37,4 +45,4 @@ class RunInfoPanel(QtWidgets.QWidget):
             lines += [f"Vendor X cells: {np.count_nonzero(meta.extra['vendor_rejected'])} (retained, not applied)",
                       f"Vendor missing cells: {np.count_nonzero(meta.extra['vendor_missing'])}",
                       f"Time basis: {meta.extra['time_basis']}", f"Blocks: {meta.extra['block_basis']}"]
-        self.text.setText('\n\n'.join(str(line) for line in lines))
+        self.text.setPlainText('\n\n'.join(str(line) for line in lines))
