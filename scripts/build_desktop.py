@@ -337,6 +337,30 @@ def verify_update_self_test(application: Path, work_directory: Path) -> None:
         print(f"Warning: frozen update HTTPS check unavailable: {report['https'].get('message', '')}")
 
 
+def write_windows_url_registration(executable: Path, output: Path) -> Path:
+    """Render per-user scheme metadata; importing it remains an installation step."""
+    template = (PROJECT_ROOT / 'packaging/windows-url-scheme.reg.in').read_text()
+    path = str(executable)
+    if any(c in path for c in '\r\n"'):
+        raise ValueError('Invalid executable path for registry metadata')
+    text = (template.replace('@URL_SCHEME@', branding.URL_SCHEME)
+            .replace('@APPLICATION_NAME@', branding.DISPLAY_NAME)
+            .replace('@EXECUTABLE_PATH@', path.replace('\\', '\\\\')))
+    output.write_text(text, encoding='utf-16')
+    return output
+
+
+def write_windows_url_script(executable: Path) -> Path:
+    """Ship movable per-user registration metadata beside the portable EXE."""
+    text = (PROJECT_ROOT / 'packaging/register-url-scheme.ps1.in').read_text()
+    text = (text.replace('@URL_SCHEME@', branding.URL_SCHEME)
+            .replace('@APPLICATION_NAME@', branding.DISPLAY_NAME)
+            .replace('@EXECUTABLE_NAME@', branding.EXECUTABLE_NAME))
+    output = executable.parent / 'register-url-scheme.ps1'
+    output.write_text(text, encoding='utf-8-sig')
+    return output
+
+
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=f"Build the {branding.DISPLAY_NAME} desktop application.")
     parser.add_argument("--dist-dir", type=Path, default=BUILD_ROOT / "dist", help="Output folder for the application.")
@@ -366,6 +390,9 @@ def main(argv: list[str] | None = None) -> int:
     dist_directory.mkdir(parents=True, exist_ok=True)
     work_directory.mkdir(parents=True, exist_ok=True)
     application = run_pyinstaller(dist_directory, work_directory, clean=arguments.clean)
+    if sys.platform == 'win32':
+        write_windows_url_registration(application_executable(application), dist_directory / 'register-url-scheme.reg')
+        write_windows_url_script(application_executable(application))
     sign_application(application)
     verify_application_version(application, work_directory)
     print(f"Application: {application}")

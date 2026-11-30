@@ -511,6 +511,8 @@ class ExportPanel(QtWidgets.QWidget):
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             self.database_client = dialog.client
             self.database_settings.setValue("database/server", dialog.client.server)
+            from rawtims.upbdb import remember_connection
+            remember_connection(dialog.client.server)
         self._refresh_database()
         return dialog
 

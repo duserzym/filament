@@ -1,0 +1,9 @@
+# Run once after moving this portable application into its final directory.
+$ErrorActionPreference = 'Stop'
+$exe = Join-Path $PSScriptRoot '@EXECUTABLE_NAME@.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Application executable is missing' }
+$key = 'HKCU:\Software\Classes\@URL_SCHEME@'
+New-Item -Path "$key\shell\open\command" -Force | Out-Null
+Set-Item -Path $key -Value 'URL:@APPLICATION_NAME@ protocol'
+New-ItemProperty -Path $key -Name 'URL Protocol' -Value '' -PropertyType String -Force | Out-Null
+Set-Item -Path "$key\shell\open\command" -Value ('"' + $exe + '" "%1"')

@@ -1,7 +1,7 @@
-"""The installed package version, read from the distribution metadata.
+"""The running package version, from its checkout or distribution metadata.
 
 ``pyproject.toml`` is the only place the version is written. A source
-checkout that was never installed falls back to reading that file, and
+checkout reads that file even if editable-install metadata is stale, and
 anything else reports ``0+unknown``. Frozen builds require the checkout
 metadata stamp bundled by the spec and never fall back to the host environment.
 """
@@ -16,7 +16,7 @@ DISTRIBUTION = "rawtims"
 
 
 def package_version() -> str:
-    """Return the version of the installed ``rawtims`` distribution."""
+    """Return the version of the code being executed, including editable checkouts."""
     if getattr(sys, "frozen", False):
         stamp = Path(__file__).resolve().parents[1] / "rawtims.egg-info" / "PKG-INFO"
         if stamp.is_file():
@@ -24,14 +24,16 @@ def package_version() -> str:
             if version:
                 return version
         raise RuntimeError(f"Missing frozen rawtims version stamp: {stamp}")
-    try:
-        return metadata.version(DISTRIBUTION)
-    except metadata.PackageNotFoundError:
-        pass
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     try:
         import tomllib
 
-        return str(tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"])
+        project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+        if Path(__file__).resolve().parents[1].name == "src" and project["name"] == DISTRIBUTION:
+            return str(project["version"])
     except (OSError, KeyError, ValueError):
+        pass
+    try:
+        return metadata.version(DISTRIBUTION)
+    except metadata.PackageNotFoundError:
         return "0+unknown"

@@ -1,0 +1,8 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Classes\@URL_SCHEME@]
+@="URL:@APPLICATION_NAME@ protocol"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\@URL_SCHEME@\shell\open\command]
+@="\"@EXECUTABLE_PATH@\" \"%1\""

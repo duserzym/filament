@@ -34,6 +34,7 @@ data_files = [
     (str(PROJECT_ROOT / "release-notes" / "*.md"), "rawtims_gui/release-notes"),
     (str(SOURCE_ROOT / "rawtims_gui" / "studio" / "assets" / "icons"), "rawtims_gui/studio/assets/icons"),
     (str(PROJECT_ROOT / "docs" / "user-guide.md"), "guide"),
+    (str(PROJECT_ROOT / "docs" / "database-publication.md"), "guide"),
     (str(PROJECT_ROOT / "docs" / "recalculation-demo.md"), "guide"),
     (str(PROJECT_ROOT / "docs" / "tripoli-gap.md"), "guide"),
     (str(PROJECT_ROOT / "docs" / "p7-fractionation-preview.md"), "guide"),
@@ -137,7 +138,7 @@ if sys.platform == "darwin":
             "LSMinimumSystemVersion": "12.0",
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,
-            # <scheme>:// links (later, from UPb Lab) open the app.
+            # Fraction and chemistry-batch links from UPb Lab open database evidence.
             "CFBundleURLTypes": [
                 {
                     "CFBundleURLName": f"{BUNDLE_ID}.link",

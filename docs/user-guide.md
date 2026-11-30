@@ -608,3 +608,7 @@ menu, sampler, fitted Analysis values, session field or export is provided.
 Ordinary review and measured `idtims-fractions/1` exports keep their existing
 behavior. See [the API example, source behaviors and missing validation
 truth](p8-mcmc1-forward-model.md) before interpreting these diagnostics.
+
+## Database reduction publication
+
+Use the **Database** menu to attach run evidence, open fractions by fraction/sample/batch UUID, publish ratio drafts or make them current, and send queued offline work. Run matching and rerun selection require explicit confirmation. See [Attach runs and publish ratios to upbdb](database-publication.md) for the complete workflow, offline behavior and headless command line.

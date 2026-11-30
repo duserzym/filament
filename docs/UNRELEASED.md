@@ -1,0 +1,5 @@
+- Added explicit upbdb run attachment, verified database evidence opening, and full-precision immutable ratio publication with draft/current preview and conflict checks. Offline work uses a local outbox; a Qt-free CLI supports synthetic end-to-end checks and dry runs. See [Database publication](database-publication.md).
+- Added fraction and chemistry-batch URL handling and portable Windows URL registration metadata. Numerical reduction is unchanged.
+- Source-checkout version reporting now uses that checkout's project version when editable-install metadata is stale, so publication provenance identifies the running code accurately. No version was bumped.
+- Adopted the upbdb round 2 API: batched name suggestions, atomic cross-account acquisition content dedupe, indexed unlinked reattachment and bounded bulk parent details with partial/oversized recovery.
+- Database publication now pins the same spike version, capsule, source UIDs and chemistry snapshot as linked file export. Unchanged GUI/headless publications reuse the current or latest revision, with an explicit “Nothing changed” message.

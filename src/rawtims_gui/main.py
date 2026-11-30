@@ -427,6 +427,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.theme_actions.get(mode, self.theme_actions["light"]).setChecked(True)
         view.addAction(self.reset_layout_action)
         self.view_menu = view
+        from rawtims_gui.database_reduction import build_menu as build_database_menu
+        self.database_menu = build_database_menu(self)
         from rawtims_gui.diagnostics import build_menu
         self.diagnostics_menu = build_menu(self)
         from rawtims_gui.exchange import build_menu as build_exchange_menu
@@ -2299,6 +2301,7 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--examples-folder", help="Read-only walkthrough examples folder for this launch")
     parser.add_argument("--theme", choices=THEME_MODES, help="Theme for this launch (default: the saved choice, else light)")
     parser.add_argument("--open", nargs="+", metavar="PATH", help="Open run files, folders or a saved session at start")
+    parser.add_argument("url", nargs="?", help=f"{branding.URL_SCHEME}://fraction/<UUID> or batch/<UUID>")
     parser.add_argument("--smoke-checks", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--export", nargs=2, metavar=("FORMAT", "PATH"), help="Render the window to PATH and exit; FORMAT must be png")
     parser.add_argument("--version-output", metavar="FILE", help="Write the package version and exit before creating a window")
@@ -2335,6 +2338,8 @@ def main(argv: list[str] | None = None) -> int:
     if theme_mode not in THEME_MODES:
         theme_mode = "light"
     app = build_application([sys.argv[0]], theme_mode=theme_mode)
+    from rawtims_gui.database_reduction import LinkEvents, handle_deep_link
+    link_events = LinkEvents(app)
     app.setApplicationDisplayName(branding.DISPLAY_NAME)
     app.setWindowIcon(build_app_icon())
 
@@ -2372,7 +2377,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     window = MainWindow(layout=args.layout)
+    link_events.window = window
     window.show()
+    for link in [*link_events.pending, *([args.url] if args.url else [])]:
+        QtCore.QTimer.singleShot(0, lambda value=link: handle_deep_link(window, value))
     if args.open:
         window.open_paths(args.open)
     if args.walkthrough_step:

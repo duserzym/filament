@@ -1,6 +1,6 @@
-"""Qt-free, read-only UPbDB fraction lookups and explicitly confirmed snapshots.
+"""Qt-free UPbDB lookups and explicitly confirmed reduction publication.
 
-Only authentication uses POST. The injectable transport takes (method, url,
+The injectable transport takes (method, url,
 headers, body) and returns Response; no live server is needed by tests.
 Tokens live in the OS keychain or process memory, never in the lookup cache.
 """
@@ -40,9 +40,11 @@ MAX_LOOKUPS = 64
 class DatabaseError(Exception):
     """A message suitable for display in the GUI."""
 
-    def __init__(self, message: str, *, status: int | None = None):
+    def __init__(self, message: str, *, status: int | None = None, code: str = "", metadata=None):
         super().__init__(message)
         self.status = status
+        self.code = code
+        self.metadata = metadata or {}
 
 
 class ConnectionFailed(DatabaseError):
@@ -124,6 +126,19 @@ def app_data_dir() -> Path:
     else:
         root = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
     return root / CACHE_DIR_NAME
+
+
+def remember_connection(server: str) -> None:
+    """Mirror the GUI's existing server preference for Qt-free command-line use."""
+    folder = app_data_dir() / "database"
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=folder, prefix=".connection-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"server": normalize_server(server)}, stream)
+        os.replace(temporary, folder / "connection.json")
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def now_iso() -> str:
@@ -437,8 +452,18 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None) -
         raise ConnectionFailed("Cannot reach the database. Check the address and your internet connection.") from None
     try:
         with response:
-            raw = response.read()
-            payload = json.loads(raw) if raw and response.code != 304 else None
+            if headers.get("Accept") == "application/octet-stream" and response.code == 200:
+                payload = tempfile.TemporaryFile()  # noqa: SIM115 — ownership transfers to download_blob
+                try:
+                    while chunk := response.read(1024 * 1024):
+                        payload.write(chunk)
+                    payload.seek(0)
+                except BaseException:
+                    payload.close()
+                    raise
+            else:
+                raw = response.read()
+                payload = json.loads(raw) if raw and response.code != 304 else None
             return Response(response.code, dict(response.headers), payload)
     except (ValueError, UnicodeError):
         raise DatabaseError("The database sent an unexpected answer.") from None
@@ -446,7 +471,10 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None) -
         raise ConnectionFailed("The database connection was interrupted.") from None
 
 
-class Client:
+from rawtims.upbdb_transfer import ReductionAPI
+
+
+class Client(ReductionAPI):
     def __init__(self, server: str, *, cache_dir: Path | None = None, transport=None, token_store=None, cancelled=None):
         self.server = normalize_server(server)
         self.transport = transport or urllib_transport
@@ -454,6 +482,7 @@ class Client:
         self.cancelled = cancelled or (lambda: False)
         folder = Path(cache_dir) if cache_dir is not None else app_data_dir() / "database"
         self.cache_path = folder / (hashlib.sha256(self.server.encode()).hexdigest() + ".json")
+        self.reduction_root = folder / "reduction" / hashlib.sha256(self.server.encode()).hexdigest()
         self.cache = {"format": CACHE_FORMAT, "format_version": 1, "server": self.server, "lookups": {}, "batches": {}}
         try:
             data = json.loads(self.cache_path.read_text(encoding="utf-8"))
@@ -465,9 +494,11 @@ class Client:
         self.status = "not connected"
         self.offline_only = False
 
-    def _request(self, method, path, *, payload=None, headers=None, auth=True):
+    def _request(self, method, path, *, payload=None, headers=None, auth=True, raw=None, accepted=()):
         if self.cancelled():
             raise Cancelled("Database lookup cancelled.")
+        if self.offline_only and auth:
+            raise ConnectionFailed("Offline mode: publication remains queued locally.")
         request_headers = {"User-Agent": f"{APP_NAME}/{VERSION}", "Accept": "application/json", **(headers or {})}
         if auth:
             token = self.tokens.get(self.server)
@@ -478,18 +509,25 @@ class Client:
             request_headers["Content-Type"] = "application/json"
         try:
             response = self.transport(method, f"{self.server}/v1/{path}", request_headers,
-                                      json.dumps(payload).encode() if payload is not None else None)
+                                      json.dumps(payload, allow_nan=False).encode() if payload is not None else raw)
         except (OSError, URLError, TimeoutError):
             raise ConnectionFailed(f"Cannot reach {self.server}. Check your internet connection.") from None
         if self.cancelled():
+            if hasattr(response.payload, "close"):
+                response.payload.close()
             raise Cancelled("Database lookup cancelled.")
         if response.status == 401:
             self.tokens.delete(self.server)
             raise DatabaseError(f"Sign in to {self.server} again.", status=401)
-        if response.status >= 400 or 300 <= response.status < 304 or response.status > 304:
+        if response.status not in accepted and (response.status >= 400 or 300 <= response.status < 304 or response.status > 304):
             messages = {403: "Your account does not have access to this database record.",
                         404: "Database record not found or not shared with you."}
-            raise DatabaseError(messages.get(response.status, f"The database could not complete the request (HTTP {response.status})."), status=response.status)
+            error = response.payload if isinstance(response.payload, dict) else {}
+            detail = error.get("detail")
+            message = messages.get(response.status, str(detail) if detail else f"The database could not complete the request (HTTP {response.status}).")
+            if error.get("code") == "current_conflict":
+                message = "Current revision changed. Your draft is saved; refresh and explicitly reconcile before making it current."
+            raise DatabaseError(message, status=response.status, code=error.get("code", ""), metadata=error)
         return response
 
     def login(self, username: str, password: str) -> None:
@@ -507,9 +545,9 @@ class Client:
     def _set_account(self, account):
         if not isinstance(account, dict) or not account.get("username"):
             raise DatabaseError("The database returned no account username.")
-        if self.account and self.account.get("username") != account["username"]:
+        if self.account and (self.account.get("username") != account["username"] or self.account.get("id") != account.get("id")):
             self.cache["lookups"], self.cache["batches"] = {}, {}
-        self.account = {"username": account["username"]}
+        self.account = {k: account[k] for k in ("id", "username") if k in account}
         self.cache["account"] = self.account
         self.status = f"signed in as {account['username']}"
         self._save()
@@ -572,6 +610,66 @@ class Client:
             if cursor in seen:
                 raise DatabaseError("The database repeated a pagination cursor.")
             seen.add(cursor)
+
+    def publication_links(self, overviews):
+        """Refresh confirmed fraction context with the ordinary link snapshot code.
+
+        Batch details already contain all fraction/source and chemistry records.
+        Unbatched fractions share a paged sample lookup. Cache is account scoped.
+        """
+        journal = self.reduction_journal()
+
+        def read(path):
+            key = 'link-context:' + path
+            previous = journal.get(key)
+            try:
+                entry = self._get(path, previous)
+            except ConnectionFailed:
+                if not previous or 'payload' not in previous:
+                    raise
+                self.status = 'offline · database context from local cache'
+                return previous
+            except DatabaseError as error:
+                if error.status in (401, 403, 404):
+                    journal.put(key, {})
+                raise
+            journal.put(key, entry)
+            return entry
+
+        groups = {}
+        for overview in overviews:
+            selector = ('batch', overview['batch_id']) if overview.get('batch_id') else ('sample', overview['sample_id'])
+            groups.setdefault(selector, []).append(overview)
+        links = {}
+        for (kind, selected_id), selected in groups.items():
+            if kind == 'batch':
+                entry = read('tims/batches/' + quote(selected_id, safe=''))
+                batch, read_at = entry['payload'], entry['fetched_at']
+                fractions = batch['fractions']
+            else:
+                fractions, times, cursor, seen = [], [], None, set()
+                while True:
+                    path = 'fractions?' + urlencode({'sample': selected_id, 'limit': 500,
+                                                     **({'after': cursor} if cursor else {})})
+                    entry = read(path)
+                    fractions.extend(entry['payload'])
+                    times.append(entry['fetched_at'])
+                    cursor = entry.get('next')
+                    if not cursor:
+                        break
+                    if cursor in seen:
+                        raise DatabaseError('The database repeated a fraction-context cursor.')
+                    seen.add(cursor)
+                batch, read_at = {}, min(times)
+            by_id = {f['id']: f for f in fractions if not f.get('retired_at')}
+            for overview in selected:
+                fraction = by_id.get(overview['fraction_id'])
+                if (not fraction or fraction['sample']['id'] != overview['sample_id']
+                        or fraction.get('batch_id') != overview.get('batch_id')):
+                    raise DatabaseError('Fraction context changed or is unavailable. Refresh the database selection before publishing.')
+                links[overview['fraction_id']] = Candidate(fraction, fraction['sample'], batch, read_at).confirm(
+                    self.server, self.account.get('username') or self.account.get('id', ''))
+        return links
 
     def lookup(self, fraction_id: str = "", *, sample: str | None = None, name: str | None = None) -> MatchResult:
         if sample is None or name is None:
