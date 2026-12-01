@@ -24,6 +24,7 @@ class FakeServer:
         self.max_chunk = 8 * 1024 * 1024
         self.lock = RLock()
         self.accounts = {'synthetic': (AUTHOR, 'synthetic'), 'synthetic-other': (str(UUID(int=6)), 'synthetic-other')}
+        self.sign_in_codes = {'synthetic-once'}
         self.dates = {}
         self.suggestions = {}
         self.bulk_max_bytes = 16777216
@@ -71,8 +72,14 @@ class FakeServer:
         self.requests.append((method, path, query, headers, body))
         if path == '/v1/auth/exchange':
             assert method == 'POST' and 'Authorization' not in headers
-            assert json.loads(body) == {'code': 'synthetic-once'}
-            return Response(200, {}, {'token': 'synthetic'})
+            assert headers['Content-Type'] == 'application/json'
+            data = json.loads(body)
+            assert set(data) == {'code'} and isinstance(data['code'], str)
+            if data['code'] not in self.sign_in_codes:
+                return self.error(401, 'unauthenticated', detail='Sign-in link expired; please try again')
+            self.sign_in_codes.remove(data['code'])
+            return Response(200, {}, {'token': 'synthetic', 'account': {'id': AUTHOR, 'username': 'synthetic'},
+                                     'scopes': ['read', 'write']})
         token = headers['Authorization'].removeprefix('Bearer ')
         self.author, username = self.accounts[token]
         if path == '/v1/accounts/me':

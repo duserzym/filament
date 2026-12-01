@@ -197,6 +197,8 @@ class ConnectDialog(_AsyncDialog):
         self.refresh_account()
 
     def server_changed(self):
+        if self.pending is not None:
+            self.message.setText('The server address changed. Start Sign in again.')
         self.pending = None
         self.refresh_account()
 
@@ -218,27 +220,31 @@ class ConnectDialog(_AsyncDialog):
 
     def sign_in(self):
         from rawtims.upbdb_auth import BrowserSignIn
+        self.pending, self.operation = None, None
         try:
             pending = BrowserSignIn(self.server.text())
         except DatabaseError as error:
             self.message.setText(str(error))
             return
-        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(pending.url())):
-            self.message.setText("Could not open the browser. Check the system browser and try again.")
-            return
         self.pending = pending
         self.message.setText(f"Waiting for the browser to return the sign-in to {branding.APP_NAME}…")
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(pending.url())):
+            self.pending = None
+            self.message.setText("Could not open the browser. Check the system browser and try again.")
 
     def complete_sign_in(self, link):
         if self.busy or self.pending is None:
             self.message.setText(f"{branding.APP_NAME} was not waiting for this sign-in. Start Sign in again.")
             return False
+        pending, self.pending = self.pending, None
+        self.operation = None
         try:
-            code = self.pending.consume(link)
+            code = pending.consume(link)
         except ValueError as error:
             self.message.setText(str(error))
+            self.set_busy(False)
             return False
-        server, self.pending = self.pending.server, None
+        server = pending.server
         self.operation = 'connect'
         def exchange():
             client = self.client_factory(server, cancelled=self.cancelled.is_set)
@@ -281,15 +287,21 @@ class ConnectDialog(_AsyncDialog):
     @QtCore.Slot(object)
     def _succeeded(self, client):
         self.busy = False
+        operation, self.operation = self.operation, None
         if self.cancelled.is_set():
             return
         self.client = client
-        if self.operation == 'signout':
+        if operation == 'signout':
             self.set_busy(False)
             self.message.setText("Signed out. The local sign-in token was forgotten.")
         else:
             client.cancelled = lambda: False
             self.accept()
+
+    @QtCore.Slot(str, str)
+    def _failed(self, message, trace):
+        self.pending, self.operation = None, None
+        super()._failed(message, trace)
 
     def reject(self):
         self.pending = None

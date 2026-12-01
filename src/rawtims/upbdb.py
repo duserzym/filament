@@ -537,6 +537,9 @@ class Client(ReductionAPI):
                 response.payload.close()
             raise Cancelled("Database lookup cancelled.")
         if response.status == 401:
+            if path == 'auth/exchange':
+                # This request carries a one-time code, not the saved bearer.
+                raise DatabaseError('The sign-in link has expired or has already been used. Start Sign in again.', status=401)
             self.tokens.delete(self.server)
             raise DatabaseError(f"Sign in to {self.server} again.", status=401)
         if response.status not in accepted and (response.status >= 400 or 300 <= response.status < 304 or response.status > 304):
@@ -561,6 +564,8 @@ class Client(ReductionAPI):
         self._set_account(data.get("account") or self._request("GET", "accounts/me").payload)
 
     def exchange_code(self, code: str) -> None:
+        if not isinstance(code, str) or not code.strip():
+            raise DatabaseError('The sign-in link has no code. Start Sign in again.')
         data = self._request('POST', 'auth/exchange', payload={'code': code}, auth=False).payload
         if not isinstance(data, dict) or not isinstance(data.get('token'), str) or not data['token']:
             raise DatabaseError('The database returned no sign-in token.')

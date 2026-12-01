@@ -1,5 +1,6 @@
 """Offscreen tests use invented evidence and in-process transports only."""
 import time
+from urllib.parse import urlencode
 
 import pytest
 
@@ -157,6 +158,8 @@ def test_connection_browser_callback_account_and_sign_out(window, tmp_path, monk
     assert 'Not signed in' == dialog.account_label.text()
     assert not hasattr(dialog, 'password') and not hasattr(dialog, 'token')
     assert not handle_deep_link(win, 'filament://auth/callback?code=synthetic-once&state=wrong')
+    assert dialog.pending is None and dialog.signin_button.isEnabled()
+    dialog.sign_in()
     state = dialog.pending.state
     assert handle_deep_link(win, 'filament://auth/callback?code=synthetic-once&state=' + state)
     finish(dialog, app)
@@ -170,6 +173,82 @@ def test_connection_browser_callback_account_and_sign_out(window, tmp_path, monk
     assert signed.account_label.text() == 'Not signed in'
     assert any(r[1] == '/v1/auth/logout' for r in server.requests)
     signed.close()
+    dialog.close()
+
+
+@pytest.mark.parametrize(('outcome', 'message'), [
+    ('cancelled', 'cancelled in the browser'), ('orcid_required', 'Create your account with ORCID'),
+    ('no_account', 'No UPbDB account'), ('registration_closed', 'registration is closed'),
+    ('provider-secret-token', 'could not be completed'), ('expired', 'expired'),
+    ('wrong-state', 'not the one'), ('missing-state', 'not the one'),
+    ('missing-code', 'not the one'), ('both', 'not the one'), ('expired-code', 'expired or has already been used'),
+])
+def test_connection_callback_outcomes_clear_waiting_state_and_allow_retry(window, tmp_path, monkeypatch, outcome, message):
+    from test_upbdb import MemoryTokens
+
+    from rawtims_gui.database_dialog import ConnectDialog
+    from rawtims_gui.database_reduction import handle_deep_link
+    win, existing, server, app = window
+    tokens = MemoryTokens()
+    tokens.set(existing.server, 'synthetic')
+    existing.tokens = tokens
+    def factory(address, **kw):
+        return Client(address, cache_dir=tmp_path / 'auth-outcomes', transport=server, token_store=tokens, **kw)
+    dialog = ConnectDialog(existing.server, win.export_panel, client_factory=factory, current_client=existing)
+    win.export_panel._database_dialog = dialog
+    monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl', lambda _url: True)
+    dialog.sign_in()
+    old_state = dialog.pending.state
+    params = {'error': outcome, 'state': old_state}
+    if outcome in ('wrong-state', 'missing-state', 'missing-code', 'both', 'expired-code'):
+        params = {'code': 'synthetic-once', 'state': old_state}
+        if outcome == 'wrong-state':
+            params['state'] = 'wrong'
+        elif outcome == 'missing-state':
+            del params['state']
+        elif outcome == 'missing-code':
+            del params['code']
+        elif outcome == 'both':
+            params['error'] = 'cancelled'
+        else:
+            params['code'] = 'synthetic-expired'
+    before = len(server.requests)
+    started_exchange = handle_deep_link(win, 'filament://auth/callback?' + urlencode(params))
+    assert started_exchange is (outcome == 'expired-code')
+    finish(dialog, app)
+    assert dialog.pending is None and dialog.operation is None and not dialog.busy
+    assert message in dialog.message.text() and 'Waiting' not in dialog.message.text()
+    assert 'provider-secret-token' not in dialog.message.text()
+    assert dialog.signin_button.isEnabled() and dialog.server.isEnabled()
+    assert dialog.client is existing and dialog.client.account['id'] == AUTHOR
+    assert tokens.get(existing.server) == 'synthetic'
+    assert len(server.requests) - before == int(outcome == 'expired-code')
+    dialog.sign_in()
+    assert dialog.pending.state != old_state
+    callback = 'filament://auth/callback?' + urlencode({'code': 'synthetic-once', 'state': dialog.pending.state})
+    assert handle_deep_link(win, callback)
+    finish(dialog, app)
+    assert dialog.result() == dialog.DialogCode.Accepted and dialog.client.account['id'] == AUTHOR
+    assert dialog.pending is None and dialog.operation is None
+    dialog.close()
+
+
+@pytest.mark.parametrize('stop', ['browser', 'server'])
+def test_connection_stopped_browser_attempt_leaves_no_waiting_state(window, monkeypatch, stop):
+    from rawtims_gui.database_dialog import ConnectDialog
+    win, client, _server, _app = window
+    dialog = ConnectDialog(client.server, win.export_panel, current_client=client)
+    monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl', lambda _url: True)
+    dialog.sign_in()
+    assert dialog.pending is not None
+    if stop == 'browser':
+        monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl', lambda _url: False)
+        dialog.sign_in()
+    else:
+        dialog.server.setText('https://elsewhere.invalid')
+        dialog.server_changed()
+    assert dialog.pending is None and dialog.operation is None and not dialog.busy
+    assert 'Waiting' not in dialog.message.text() and dialog.signin_button.isEnabled()
     dialog.close()
 
 

@@ -1,5 +1,6 @@
 """Synthetic auth/weight/project-choice checks; never starts a browser or server."""
 import json
+import re
 import struct
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -37,16 +38,74 @@ def test_studio_flow_state_bound_to_server_and_one_use():
     assert url.path == '/app/'
     query = parse_qs(url.fragment.split('?', 1)[1])
     assert query == {'app': ['filament'], 'callback': ['filament://auth/callback'], 'state': [pending.state]}
+    assert re.fullmatch(r'[A-Za-z0-9_-]{16,128}', pending.state)
     callback = 'filament://auth/callback?' + urlencode({'code': 'synthetic-once', 'state': pending.state})
-    for invalid in (callback + '&server=https://elsewhere.invalid', callback + '&code=duplicate',
-                    callback.replace('callback?', 'wrong?'), callback.replace(pending.state, 'wrong-state'),
-                    callback.replace(pending.state, '%C3%A9')):
-        with pytest.raises(ValueError, match='not the one'):
-            pending.consume(invalid)
     assert pending.consume(callback) == 'synthetic-once'
+    assert not pending.state
     with pytest.raises(ValueError):
         pending.consume(callback)
     assert pending.server == 'https://synthetic.invalid'
+
+
+@pytest.mark.parametrize('change', [
+    '&server=https://elsewhere.invalid', '&code=duplicate', '&error=cancelled',
+    'wrong-path', 'wrong-state', 'unicode-state', 'missing-state', 'missing-code', '#fragment',
+])
+def test_invalid_callback_ends_attempt_without_echoing_or_exchanging(change):
+    pending = BrowserSignIn('https://synthetic.invalid')
+    callback = 'filament://auth/callback?' + urlencode({'code': 'synthetic-secret', 'state': pending.state})
+    callback = {
+        'wrong-path': callback.replace('callback?', 'wrong?'),
+        'wrong-state': callback.replace(pending.state, 'wrong-state'),
+        'unicode-state': callback.replace(pending.state, '%C3%A9'),
+        'missing-state': 'filament://auth/callback?code=synthetic-secret',
+        'missing-code': 'filament://auth/callback?state=' + pending.state,
+    }.get(change, callback + change)
+    with pytest.raises(ValueError, match='not the one') as error:
+        pending.consume(callback)
+    assert 'synthetic-secret' not in str(error.value) and not pending.state
+
+
+@pytest.mark.parametrize(('outcome', 'message'), [
+    ('cancelled', 'cancelled in the browser'), ('expired', 'expired'),
+    ('orcid_required', 'Create your account with ORCID'), ('no_account', 'No UPbDB account'),
+    ('registration_closed', 'registration is closed'), ('provider-secret-token', 'could not be completed'),
+])
+def test_browser_error_outcomes_are_plain_one_use_and_state_checked(outcome, message):
+    pending = BrowserSignIn('https://synthetic.invalid')
+    callback = 'filament://auth/callback?' + urlencode({'error': outcome, 'state': pending.state})
+    with pytest.raises(ValueError, match=message) as error:
+        pending.consume(callback)
+    assert 'provider-secret-token' not in str(error.value) and not pending.state
+    with pytest.raises(ValueError, match='not the one'):
+        pending.consume(callback)
+    pending = BrowserSignIn('https://synthetic.invalid')
+    with pytest.raises(ValueError, match='not the one'):
+        pending.consume('filament://auth/callback?' + urlencode({'error': outcome, 'state': 'wrong'}))
+
+
+@pytest.mark.parametrize('used', [False, True])
+def test_expired_or_used_code_preserves_saved_sign_in_and_can_retry(connection, used):
+    client, server = connection
+    if used:
+        client.exchange_code('synthetic-once')
+    with pytest.raises(DatabaseError, match='expired or has already been used') as error:
+        client.exchange_code('synthetic-once' if used else 'synthetic-expired')
+    assert error.value.status == 401 and not error.value.metadata
+    assert client.tokens.get(client.server) == 'synthetic' and client.account['id'] == AUTHOR
+    server.sign_in_codes.add('synthetic-retry')
+    client.exchange_code('synthetic-retry')
+    assert client.account['id'] == AUTHOR
+    exchanges = [r for r in server.requests if r[1] == '/v1/auth/exchange']
+    assert all(r[0] == 'POST' and 'Authorization' not in r[3] for r in exchanges)
+
+
+def test_missing_exchange_code_does_not_send_request(connection):
+    client, server = connection
+    before = len(server.requests)
+    with pytest.raises(DatabaseError, match='has no code'):
+        client.exchange_code('')
+    assert len(server.requests) == before
 
 
 def test_browser_exchange_keychain_own_service_and_logout(tmp_path, monkeypatch):

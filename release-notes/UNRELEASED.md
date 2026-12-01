@@ -4,3 +4,4 @@
 - Folder scans now batch suggestions; round 2 content keys prevent duplicate runs across concurrent accounts. Unlinked reattachment uses digest filters, and multi-fraction parent reads use bounded bulk details.
 - Fixed the ID-TIMS handoff: published rows now carry the linked file export's pinned spike version and chemistry/source context. Repeating an unchanged publication reuses its current/latest revision; the GUI explains when nothing changed.
 - Unified database connection with Studio's browser sign-in and own-app keychain. Added process-environment automation tokens, pinned database sample weights/missing-weight warnings, and explicit selection or skip for multiple legacy projects per workbook.
+- Browser sign-in handles declined, failed and expired attempts without leaving the dialog waiting; retry uses fresh state and preserves an existing saved connection.
