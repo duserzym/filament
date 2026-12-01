@@ -16,6 +16,7 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -143,6 +144,19 @@ def remember_connection(server: str) -> None:
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def sample_weight(value):
+    """Validate the API's positive decimal mg string without converting its bytes."""
+    if value is None:
+        return None
+    try:
+        number = Decimal(value) if isinstance(value, str) else None
+        if number is None or not number.is_finite() or number <= 0:
+            raise ValueError
+    except (InvalidOperation, ValueError):
+        raise DatabaseError('The database returned an invalid sample weight; expected a positive decimal string in mg.') from None
+    return value
 
 
 def cache_age(stamp: str) -> str:
@@ -334,9 +348,14 @@ class DatabaseLink:
     database_read_at: str = ""
     confirmed_at: str = ""
     confirmed_by: str = ""
+    sample_weight_mg: str | None = None
+    sample_weight_estimated: bool = True
 
     def __post_init__(self):
         object.__setattr__(self, "server", normalize_server(self.server))
+        sample_weight(self.sample_weight_mg)
+        if type(self.sample_weight_estimated) is not bool:
+            raise DatabaseError('The database returned an invalid sample weight estimate flag.')
 
     def to_dict(self) -> dict:
         return {"format": LINK_FORMAT, "format_version": 1, **asdict(self)}
@@ -387,7 +406,8 @@ class Candidate:
         return DatabaseLink(normalize_server(server), f["id"], self.sample["id"], self.sample["name"], f["name"],
                             f.get("capsule_label") or "", f.get("capsule_set_name") or "", f.get("batch_id") or "",
                             self.batch.get("started_on") or "", sources, self.chemistry,
-                            self.read_at, now_iso(), username)
+                            self.read_at, now_iso(), username,
+                            sample_weight(f.get('sample_weight_mg')), f.get('sample_weight_estimated', True))
 
 
 REFUSALS = {
@@ -525,6 +545,9 @@ class Client(ReductionAPI):
             error = response.payload if isinstance(response.payload, dict) else {}
             detail = error.get("detail")
             message = messages.get(response.status, str(detail) if detail else f"The database could not complete the request (HTTP {response.status}).")
+            if path in ('auth/login', 'auth/exchange'):
+                message = f'Sign-in could not be completed (HTTP {response.status}). Sign in again.'
+                error = {}  # An auth response must never echo a credential into logs.
             if error.get("code") == "current_conflict":
                 message = "Current revision changed. Your draft is saved; refresh and explicitly reconcile before making it current."
             raise DatabaseError(message, status=response.status, code=error.get("code", ""), metadata=error)
@@ -537,6 +560,13 @@ class Client(ReductionAPI):
         self.tokens.set(self.server, data["token"])
         self._set_account(data.get("account") or self._request("GET", "accounts/me").payload)
 
+    def exchange_code(self, code: str) -> None:
+        data = self._request('POST', 'auth/exchange', payload={'code': code}, auth=False).payload
+        if not isinstance(data, dict) or not isinstance(data.get('token'), str) or not data['token']:
+            raise DatabaseError('The database returned no sign-in token.')
+        self.tokens.set(self.server, data['token'])
+        self._set_account(self._request('GET', 'accounts/me').payload)
+
     def use_token(self, token: str | None = None) -> None:
         if token:
             self.tokens.set(self.server, token.strip())
@@ -547,7 +577,7 @@ class Client(ReductionAPI):
             raise DatabaseError("The database returned no account username.")
         if self.account and (self.account.get("username") != account["username"] or self.account.get("id") != account.get("id")):
             self.cache["lookups"], self.cache["batches"] = {}, {}
-        self.account = {k: account[k] for k in ("id", "username") if k in account}
+        self.account = {k: account[k] for k in ("id", "username", "display_name") if k in account}
         self.cache["account"] = self.account
         self.status = f"signed in as {account['username']}"
         self._save()
@@ -555,14 +585,16 @@ class Client(ReductionAPI):
     def logout(self) -> None:
         # A cancelled lookup must not prevent an explicit sign-out from revoking
         # the token. Callers serialize operations on a client (as the GUI does).
-        cancelled = self.cancelled
+        cancelled, offline_only = self.cancelled, self.offline_only
         self.cancelled = lambda: False
+        self.offline_only = False
         try:
             self._request("POST", "auth/logout")
         except DatabaseError:
             pass
         finally:
             self.cancelled = cancelled
+            self.offline_only = offline_only
             self.tokens.delete(self.server)
             self.account = {}
             self.cache.update(account={}, lookups={}, batches={})

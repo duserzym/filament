@@ -505,7 +505,7 @@ class ExportPanel(QtWidgets.QWidget):
 
     def connect_database(self):
         server = self.database_settings.value("database/server", "", type=str)
-        dialog = ConnectDialog(server, self)
+        dialog = ConnectDialog(server, self, current_client=self.database_client)
         self._database_dialog = dialog
         dialog.workFinished.connect(self._refresh_database)
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
@@ -519,9 +519,9 @@ class ExportPanel(QtWidgets.QWidget):
     def link_database(self):
         if self.fraction is None:
             return
-        if self.database_client is None:
+        if self.database_client is None or not self.database_client.account:
             self.connect_database()
-        if self.database_client is None:
+        if self.database_client is None or not self.database_client.account:
             return
         dialog = LinkDialog(self.database_client, self.fraction.fraction_id, self, fraction=self.fraction)
         self._database_dialog = dialog

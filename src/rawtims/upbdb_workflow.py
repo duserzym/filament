@@ -401,6 +401,9 @@ def prepare_publication(fraction, context, state: SessionState, *, author_id, al
     warnings, parameters = [], {}
     warnings.extend(database_link_warnings(fraction))
     chemistry = fraction.database_link.chemistry if fraction.database_link else None
+    weight = fraction.database_link.sample_weight_mg if fraction.database_link else None
+    if weight is None:
+        warnings.append('No sample weight recorded in the database (mg); no default was supplied.')
     if not chemistry or not chemistry.spike_solution or not chemistry.spike_version_uid or chemistry.spike_weight_g is None:
         warnings.append('No recorded database spike addition; date reduction needs a pinned spike version and weight.')
     for element in ('Pb', 'U'):
@@ -435,6 +438,10 @@ def prepare_publication(fraction, context, state: SessionState, *, author_id, al
     row = {**row.values, **row.extra, 'Fraction UID': uid(context['fraction_id']),
            'Fraction ID': context.get('fraction_name', fraction.fraction_id)}
     row.pop('Exported At', None)
+    if fraction.database_link:
+        # Publication follows the lab's recorded decimal, including missingness;
+        # a typed local setup is not a substitute for the authoritative weight.
+        row['Sample Weight (mg)'] = weight
     run_ids = {a.run.run_id for a in (fraction.pb, fraction.u) if a is not None}
     # A workspace may contain other samples/labs. Publish only this fraction's
     # session and history, retaining the mapping and statistics actually used.

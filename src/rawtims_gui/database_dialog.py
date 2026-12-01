@@ -7,6 +7,7 @@ from threading import Event
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from rawtims import branding
 from rawtims.fractions import Fraction, apply_link
 from rawtims.upbdb import (
     Candidate,
@@ -161,58 +162,117 @@ class _AsyncDialog(QtWidgets.QDialog):
 
 
 class ConnectDialog(_AsyncDialog):
-    def __init__(self, server: str = "", parent=None, *, client_factory=Client):
+    """Studio's browser handoff, sharing the existing connection and settings."""
+    def __init__(self, server: str = "", parent=None, *, client_factory=Client, current_client=None):
         super().__init__(parent)
-        self.setWindowTitle("Connect to UPbDB")
-        self.resize(480, 310)
-        self.client_factory = client_factory
-        self.client = None
+        self.setWindowTitle("Database connection")
+        self.resize(520, 280)
+        self.client_factory, self.client = client_factory, current_client
+        self.pending = None
+        self.operation = None
         layout = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
         self.server = QtWidgets.QLineEdit(server)
-        self.username = QtWidgets.QLineEdit()
-        self.password = QtWidgets.QLineEdit()
-        self.password.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        self.token = QtWidgets.QLineEdit()
-        self.token.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
-        for label, widget in (("Server", self.server), ("Username", self.username), ("Password", self.password),
-                              ("Or pasted token", self.token)):
-            form.addRow(label, widget)
+        form.addRow("Server address", self.server)
         layout.addLayout(form)
+        self.account_label = QtWidgets.QLabel()
+        self.account_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        layout.addWidget(self.account_label)
+        intro = QtWidgets.QLabel(f"Sign in opens UPbDB in your browser. Use ORCID, Google, GitHub or a password there, then approve {branding.APP_NAME}. Return here to finish connecting.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
         layout.addWidget(self.message)
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        self.connect_button = buttons.addButton("Connect", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
+        self.signin_button = buttons.addButton("Sign in…", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        self.connect_button = buttons.addButton("Use saved sign-in", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        self.signout_button = buttons.addButton("Sign out", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
         self.cache_button = buttons.addButton("Use offline cache", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
+        self.signin_button.clicked.connect(self.sign_in)
         self.connect_button.clicked.connect(self.connect_database)
+        self.signout_button.clicked.connect(self.sign_out)
         self.cache_button.clicked.connect(self.use_cache)
+        self.server.textEdited.connect(self.server_changed)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.refresh_account()
+
+    def server_changed(self):
+        self.pending = None
+        self.refresh_account()
+
+    def refresh_account(self):
+        from rawtims.upbdb import normalize_server
+        try:
+            same = self.client is not None and self.client.server == normalize_server(self.server.text())
+        except DatabaseError:
+            same = False
+        account = self.client.account if same else {}
+        self.account_label.setText("Signed in as " + (account.get('display_name') or account['username']) if account else "Not signed in")
+        self.signout_button.setEnabled(bool(account) and not self.busy)
 
     def set_busy(self, busy):
-        for widget in (self.server, self.username, self.password, self.token, self.connect_button, self.cache_button):
+        for widget in (self.server, self.signin_button, self.connect_button, self.signout_button, self.cache_button):
             widget.setEnabled(not busy)
+        if not busy:
+            self.refresh_account()
+
+    def sign_in(self):
+        from rawtims.upbdb_auth import BrowserSignIn
+        try:
+            pending = BrowserSignIn(self.server.text())
+        except DatabaseError as error:
+            self.message.setText(str(error))
+            return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(pending.url())):
+            self.message.setText("Could not open the browser. Check the system browser and try again.")
+            return
+        self.pending = pending
+        self.message.setText(f"Waiting for the browser to return the sign-in to {branding.APP_NAME}…")
+
+    def complete_sign_in(self, link):
+        if self.busy or self.pending is None:
+            self.message.setText(f"{branding.APP_NAME} was not waiting for this sign-in. Start Sign in again.")
+            return False
+        try:
+            code = self.pending.consume(link)
+        except ValueError as error:
+            self.message.setText(str(error))
+            return False
+        server, self.pending = self.pending.server, None
+        self.operation = 'connect'
+        def exchange():
+            client = self.client_factory(server, cancelled=self.cancelled.is_set)
+            client.exchange_code(code)
+            return client
+        self.run(exchange)
+        return True
 
     def connect_database(self):
-        server, username, password, token = self.server.text(), self.username.text(), self.password.text(), self.token.text()
-        self.password.clear()
-        self.token.clear()
+        server = self.server.text()
+        self.pending, self.operation = None, 'connect'
         def connect():
             client = self.client_factory(server, cancelled=self.cancelled.is_set)
-            if token.strip() or not password:
-                client.use_token(token or None)
-            else:
-                client.login(username.strip(), password)
+            client.use_token()
             return client
         self.run(connect)
 
+    def sign_out(self):
+        if self.client is None:
+            return
+        self.pending, self.operation = None, 'signout'
+        client = self.client
+        def logout():
+            client.logout()
+            return client
+        self.run(logout)
+
     def use_cache(self):
         server = self.server.text()
-        self.password.clear()
-        self.token.clear()
+        self.pending, self.operation = None, 'connect'
         def cached():
             client = self.client_factory(server, cancelled=self.cancelled.is_set)
             if not client.account.get("username"):
-                raise DatabaseError("No previously signed-in account is cached for this server. Connect first.")
+                raise DatabaseError("No previously signed-in account is cached for this server. Sign in first.")
             client.offline_only = True
             client.status = "offline · using cache"
             return client
@@ -224,7 +284,20 @@ class ConnectDialog(_AsyncDialog):
         if self.cancelled.is_set():
             return
         self.client = client
-        self.accept()
+        if self.operation == 'signout':
+            self.set_busy(False)
+            self.message.setText("Signed out. The local sign-in token was forgotten.")
+        else:
+            client.cancelled = lambda: False
+            self.accept()
+
+    def reject(self):
+        self.pending = None
+        super().reject()
+
+    def closeEvent(self, event):
+        self.pending = None
+        super().closeEvent(event)
 
 
 class LinkDialog(_AsyncDialog):

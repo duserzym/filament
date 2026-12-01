@@ -196,6 +196,9 @@ class SelectRunsDialog(QtWidgets.QDialog):
         text = QtWidgets.QLabel('Choose the workbook feeding each element. Import a Tripoli project only to replay its exact source and masks.')
         text.setWordWrap(True)
         layout.addWidget(text)
+        self.message = QtWidgets.QLabel()
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
         self.choices, self.trips = {}, {}
         for element in ('Pb', 'U'):
             layout.addWidget(QtWidgets.QLabel(element))
@@ -224,10 +227,23 @@ class SelectRunsDialog(QtWidgets.QDialog):
             for f in chosen[0]['files']:
                 if f['kind'] == 'trip':
                     trip.addItem('Import ' + f['original_name'], f['id'])
+        if trip.count() > 2:
+            trip.insertItem(0, 'Choose a legacy project, or explicitly skip replay…', '__choose_trip__')
+            trip.setCurrentIndex(0)
 
     def selection(self):
+        if any(c.currentData() == '__choose_trip__' for c in self.trips.values()):
+            raise ValueError('Several legacy projects are attached. Choose one for each element or explicitly skip replay.')
         return ({e: c.currentData()[1]['id'] for e, c in self.choices.items() if c.currentData()},
                 {e: c.currentData() for e, c in self.trips.items() if c.currentData()})
+
+    def accept(self):
+        try:
+            self.selection()
+        except ValueError as error:
+            self.message.setText(str(error))
+            return
+        super().accept()
 
 
 class OpenDialog(TaskDialog):
@@ -446,12 +462,13 @@ class PublishDialog(TaskDialog):
 
 def connected(window):
     panel = window.export_panel
-    if panel.database_client is None:
+    if panel.database_client is None or not panel.database_client.account:
         panel.connect_database()
     client = panel.database_client
-    if client is not None:
+    if client is not None and client.account:
         remember_connection(client.server)
-    return client
+        return client
+    return None
 
 
 def open_database(window, selector=None):
@@ -463,6 +480,20 @@ def open_database(window, selector=None):
 
 
 def handle_deep_link(window, link):
+    from urllib.parse import urlsplit
+
+    from rawtims import branding
+    try:
+        parsed = urlsplit(link)
+    except ValueError:
+        parsed = None
+    if parsed and parsed.scheme == branding.URL_SCHEME and parsed.netloc == 'auth':
+        dialog = getattr(window.export_panel, '_database_dialog', None)
+        from rawtims_gui.database_dialog import ConnectDialog
+        if isinstance(dialog, ConnectDialog) and dialog.pending is not None:
+            return dialog.complete_sign_in(link)
+        QtWidgets.QMessageBox.warning(window, 'Database sign-in', f'{branding.APP_NAME} was not waiting for a sign-in. Open Database connection and start Sign in again.')
+        return False
     try:
         selector = parse_deep_link(link)
     except ValueError as e:
@@ -521,6 +552,9 @@ def build_menu(window):
         client = connected(window)
         if client:
             OutboxDialog(client, window).exec()
+    menu.addAction('Connection / Sign in…', lambda: window.export_panel.connect_database())
+    menu.addAction('Sign out', lambda: window.export_panel.signout_database())
+    menu.addSeparator()
     menu.addAction('Attach runs…', attach)
     menu.addAction('Open fraction / sample / batch…', lambda: open_database(window))
     menu.addAction('Publish ratios…', publish)

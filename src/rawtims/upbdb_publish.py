@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from rawtims.session import SessionState
-from rawtims.upbdb import Client, DatabaseError, app_data_dir
+from rawtims.upbdb import Client, DatabaseError, app_data_dir, normalize_server
+from rawtims.upbdb_auth import ProcessTokenStore
 from rawtims.upbdb_transfer import canonical_json
 from rawtims.upbdb_workflow import (
     attach_runs,
@@ -45,11 +47,23 @@ def attach_and_publish(client, folders, *, lab_id, author_id, confirm_unique=Fal
         publication = []
         for fraction_id in fractions:
             usable = [r for r in rows if r.fraction_id == fraction_id and r.confirmed and r.state == 'usable']
+            trip_choices, trip_replay = [], []
+            for run in usable:
+                projects = [f['original_name'] for f in run.files if f['kind'] == 'trip']
+                requested = (trip_selections or {}).get(fraction_id, {})
+                required = len(projects) > 1 and run.element not in requested
+                selected = requested.get(run.element) if run.element in requested else (projects[0] if len(projects) == 1 else None)
+                trip_choices.append({'element': run.element, 'run': run.run_name, 'projects': projects,
+                                     'choice_required': required, 'selected': selected})
+                if selected:
+                    trip_replay.append(selected)
             publication.append({'fraction_id': fraction_id,
                 'workbooks': {e: [f['original_name'] for r in usable if r.element == e for f in r.files if f['kind'] == 'xls'] for e in ('Pb', 'U')},
-                'trip_replay': [f['original_name'] for r in usable for f in r.files if f['kind'] == 'trip'],
+                'trip_replay': trip_replay, 'trip_choices': trip_choices,
+                'trip_choice_required': any(c['choice_required'] for c in trip_choices),
                 'warnings': ['Pb-only fraction: U run is unavailable'] if not any(r.element == 'U' for r in usable) else []})
-        return {'dry_run': True, 'attach': plan, 'publish': publication, 'selections': selections or {}, 'make_current': make_current}
+        return {'dry_run': True, 'attach': plan, 'publish': publication, 'selections': selections or {},
+                'trip_selections': trip_selections or {}, 'make_current': make_current}
     acquisitions = attach_runs(client, lab_id, rows)
     if any(a.get('queued') for a in acquisitions):
         return {'attach': plan, 'queued': acquisitions}
@@ -128,7 +142,9 @@ def main(argv=None):
     parser.add_argument('--flush-outbox', action='store_true')
     args = parser.parse_args(argv)
     try:
-        client = Client(args.server or saved_server())
+        server = normalize_server(args.server or saved_server())
+        automation_token = os.environ.get('UPBDB_TOKEN', '').strip()
+        client = Client(server, **({'token_store': ProcessTokenStore(server, automation_token)} if automation_token else {}))
         client.use_token()  # OS keychain/process token; no command-line password or token.
         if args.flush_outbox:
             result = {'outbox': flush_outbox(client)}

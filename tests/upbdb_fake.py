@@ -32,6 +32,7 @@ class FakeServer:
         spike_id, step_id = str(UUID(int=10)), str(UUID(int=11))
         self.fraction_contexts = {FRACTION: {'id': FRACTION, 'lab_id': LAB, 'name': 'z1',
             'sample': {'id': SAMPLE, 'name': 'SYNTHETIC'}, 'batch_id': BATCH,
+            'sample_weight_mg': '0.012345', 'sample_weight_estimated': True,
             'capsule_label': 'SYN9', 'capsule_set_name': 'Synthetic capsules',
             'sources': [{'grain_id': str(UUID(int=12)), 'spot_id': str(UUID(int=13)), 'mount_name': 'Synthetic mount',
                          'grain_label': 'G1', 'spot_label': 'Spot 1', 'is_fragment': True, 'fragment_note': 'synthetic chip'}]}}
@@ -68,10 +69,16 @@ class FakeServer:
         path = urlsplit(url).path
         query = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
         self.requests.append((method, path, query, headers, body))
+        if path == '/v1/auth/exchange':
+            assert method == 'POST' and 'Authorization' not in headers
+            assert json.loads(body) == {'code': 'synthetic-once'}
+            return Response(200, {}, {'token': 'synthetic'})
         token = headers['Authorization'].removeprefix('Bearer ')
         self.author, username = self.accounts[token]
         if path == '/v1/accounts/me':
             return Response(200, {}, {'id': self.author, 'username': username})
+        if path == '/v1/auth/logout':
+            return Response(200, {}, {})
         if path.startswith('/v1/tims/batches/') or path == '/v1/fractions':
             if path == '/v1/fractions':
                 rows = [f for f in self.fraction_contexts.values()

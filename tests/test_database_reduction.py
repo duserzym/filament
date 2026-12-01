@@ -114,6 +114,65 @@ def test_reruns_require_user_choice_and_trip_offer(window, tmp_path):
     dialog.close()
 
 
+def test_multiple_trip_projects_need_explicit_choice_or_skip(window, tmp_path):
+    from test_database_shared_round import legacy_projects
+    win, client, _server, _app = window
+    folder = outputs(tmp_path)
+    names = legacy_projects(folder)
+    setup_fraction(client, folder)
+    overview = client.overview(fraction_ids=[FRACTION])[0]
+    dialog = SelectRunsDialog(overview, overview['runs'], win)
+    with pytest.raises(ValueError, match='Several legacy'):
+        dialog.selection()
+    dialog.accept()
+    assert 'Choose one' in dialog.message.text()
+    assert dialog.result() != dialog.DialogCode.Accepted
+    combo = dialog.trips['U']
+    assert all(any(name in combo.itemText(i) for i in range(combo.count())) for name in names)
+    combo.setCurrentIndex(1)  # Explicitly skip, rather than taking a default.
+    assert not dialog.selection()[1]
+    combo.setCurrentIndex(3)
+    chosen = dialog.selection()[1]['U']
+    assert chosen
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted
+    dialog.close()
+
+
+def test_connection_browser_callback_account_and_sign_out(window, tmp_path, monkeypatch):
+    from test_upbdb import MemoryTokens
+
+    from rawtims_gui.database_dialog import ConnectDialog
+    from rawtims_gui.database_reduction import handle_deep_link
+    win, client, server, app = window
+    tokens = MemoryTokens()
+    def factory(address, **kw):
+        return Client(address, cache_dir=tmp_path / 'auth-cache', transport=server, token_store=tokens, **kw)
+    dialog = ConnectDialog(client.server, win.export_panel, client_factory=factory)
+    win.export_panel._database_dialog = dialog
+    urls = []
+    monkeypatch.setattr(QtGui.QDesktopServices, 'openUrl', lambda url: urls.append(url.toString()) or True)
+    dialog.sign_in()
+    assert len(urls) == 1 and '/app/#/connect?' in urls[0]
+    assert 'Not signed in' == dialog.account_label.text()
+    assert not hasattr(dialog, 'password') and not hasattr(dialog, 'token')
+    assert not handle_deep_link(win, 'filament://auth/callback?code=synthetic-once&state=wrong')
+    state = dialog.pending.state
+    assert handle_deep_link(win, 'filament://auth/callback?code=synthetic-once&state=' + state)
+    finish(dialog, app)
+    assert dialog.client.account['id'] == AUTHOR
+    assert dialog.width() <= 1050 and dialog.height() <= 580
+    signed = ConnectDialog(client.server, win, current_client=dialog.client)
+    assert 'synthetic' in signed.account_label.text() and signed.signout_button.isEnabled()
+    signed.sign_out()
+    finish(signed, app)
+    assert not signed.client.account and tokens.get(client.server) is None
+    assert signed.account_label.text() == 'Not signed in'
+    assert any(r[1] == '/v1/auth/logout' for r in server.requests)
+    signed.close()
+    dialog.close()
+
+
 def test_deep_link_arguments_and_macos_events(window, monkeypatch):
     win, _client, _server, app = window
     import rawtims_gui.database_reduction as module
