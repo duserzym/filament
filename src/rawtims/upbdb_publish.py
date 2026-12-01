@@ -26,12 +26,91 @@ from rawtims.upbdb_workflow import (
 )
 
 
+def _publication_plan(overview, runs, selections, trip_selections):
+    """Resolve the same workbook/project decisions for a preview and a live run."""
+    fraction_id = overview['fraction_id']
+    name = overview.get('name') or fraction_id
+    sample = overview.get('sample_name') or ''
+    label = f'{sample} {name}'.strip()
+    chosen, trips, choices_by_element, trip_choices, replay, issues = {}, {}, {}, [], [], []
+    for element in ('Pb', 'U'):
+        choices = workbook_choices(runs, element)
+        choices_by_element[element] = [f.get('original_name', f['id']) for _, f in choices]
+        requested = (selections or {}).get(fraction_id, {}).get(element)
+        eligible = [(a, f) for a, f in choices if requested in (f['id'], f.get('original_name'))] if requested else choices
+        workbook_required = len(eligible) > 1
+        if workbook_required:
+            issues.append(f'{label} {element}: reruns need an explicit --selection')
+        elif requested and not eligible:
+            issues.append(f'{label} {element}: requested workbook is not attached: {requested}')
+        selected = eligible[0] if len(eligible) == 1 else None
+        projects = {}
+        for acquisition, _ in ([selected] if selected else eligible):
+            for project in acquisition['files']:
+                if project['kind'] == 'trip':
+                    projects[project['id']] = project
+        candidates = list(projects.values())
+        requested_trips = (trip_selections or {}).get(fraction_id, {})
+        explicit = element in requested_trips
+        requested_trip = requested_trips.get(element)
+        matches = [p for p in candidates if requested_trip in (p['id'], p['original_name'])] if explicit else candidates
+        skip = explicit and requested_trip is None
+        required = not skip and (len(matches) != 1 if explicit else len(candidates) > 1)
+        names = list(dict.fromkeys(p['original_name'] for p in candidates))
+        selected_project = matches[0] if selected and not skip and len(matches) == 1 else None
+        if required:
+            issues.append(f"{label} {element}: choose explicitly with --trip-selection; candidates: {', '.join(names) or '(none attached to the chosen workbook)'}")
+        entry = {'element': element, 'run': selected[0].get('run_name') if selected else None,
+                 'workbook': selected[1].get('original_name', selected[1]['id']) if selected else None,
+                 'workbook_choice_required': workbook_required,
+                 'projects': names, 'project_files': [{'id': None if p.get('planned') else p['id'],
+                                                       'name': p['original_name']} for p in candidates],
+                 'choice_required': required, 'selected': selected_project['original_name'] if selected_project else None,
+                 'explicit_skip': skip}
+        trip_choices.append(entry)
+        if selected:
+            chosen[element] = selected[1]['id']
+            if selected_project:
+                trips[element] = selected_project['id']
+                replay.append(selected_project['original_name'])
+    warnings = list(issues)
+    if chosen.get('Pb') and not chosen.get('U') and not choices_by_element['U']:
+        warnings.append('Pb-only fraction: U run is unavailable')
+    plan = {'fraction_id': fraction_id, 'fraction_name': label, 'workbooks': choices_by_element,
+            'trip_choices': trip_choices, 'trip_replay': replay,
+            'trip_choice_required': any(c['choice_required'] for c in trip_choices),
+            'ready': bool(chosen) and not issues, 'warnings': warnings, 'issues': issues}
+    return plan, chosen, trips
+
+
+def _preview_runs(overview, rows):
+    """Merge scanned evidence with attached evidence without allocating server IDs."""
+    runs = list(overview['runs'])
+
+    def signature(run):
+        return run['element'], tuple(sorted((f['kind'], f['sha256']) for f in run['files']))
+
+    known = {signature(run) for run in runs}
+    for index, row in enumerate(rows):
+        if not row.confirmed or row.fraction_id != overview['fraction_id']:
+            continue
+        run = {'element': row.element, 'run_name': row.run_name, 'state': row.state,
+               'files': [{**f, 'id': f'planned:{index}:{j}', 'planned': True} for j, f in enumerate(row.files)]}
+        key = signature(run)
+        if key not in known:
+            runs.append(run)
+            known.add(key)
+    return runs
+
+
 def attach_and_publish(client, folders, *, lab_id, author_id, confirm_unique=False, matches=None,
                        selections=None, trip_selections=None, dry_run=False, make_current=False, allow_legacy=True):
     """Notebook/headless path; mappings key local run names, choices key fraction UUID/Pb|U.
 
     No UI imports. Ambiguous matches stay unlinked; reruns require an explicit
     workbook ID/name. Dry run reads catalogues but never writes or uploads.
+    Live results contain revisions for decided fractions and named undecided
+    plans for those needing choices; the CLI exits nonzero for partial results.
     """
     rows = suggest_runs(client, lab_id, scan_folders(folders))
     for row in rows:
@@ -42,70 +121,46 @@ def attach_and_publish(client, folders, *, lab_id, author_id, confirm_unique=Fal
     plan = [{'run': r.run_name, 'element': r.element, 'state': r.state, 'match': r.match_status,
                  'fraction_id': r.fraction_id, 'confirmed': r.confirmed,
                  'files': [{'kind': f['kind'], 'name': f['original_name'], 'sha256': f['sha256']} for f in r.files]} for r in rows]
+    fraction_ids = sorted({r.fraction_id for r in rows if r.confirmed and r.fraction_id})
+    if not fraction_ids:
+        return {'dry_run': dry_run, 'attach': plan, 'publish': [], 'revisions': [], 'undecided': [], 'skipped': []}
     if dry_run:
-        fractions = sorted({r.fraction_id for r in rows if r.confirmed and r.fraction_id})
         publication = []
-        for fraction_id in fractions:
-            usable = [r for r in rows if r.fraction_id == fraction_id and r.confirmed and r.state == 'usable']
-            trip_choices, trip_replay = [], []
-            for run in usable:
-                projects = [f['original_name'] for f in run.files if f['kind'] == 'trip']
-                requested = (trip_selections or {}).get(fraction_id, {})
-                required = len(projects) > 1 and run.element not in requested
-                selected = requested.get(run.element) if run.element in requested else (projects[0] if len(projects) == 1 else None)
-                trip_choices.append({'element': run.element, 'run': run.run_name, 'projects': projects,
-                                     'choice_required': required, 'selected': selected})
-                if selected:
-                    trip_replay.append(selected)
-            publication.append({'fraction_id': fraction_id,
-                'workbooks': {e: [f['original_name'] for r in usable if r.element == e for f in r.files if f['kind'] == 'xls'] for e in ('Pb', 'U')},
-                'trip_replay': trip_replay, 'trip_choices': trip_choices,
-                'trip_choice_required': any(c['choice_required'] for c in trip_choices),
-                'warnings': ['Pb-only fraction: U run is unavailable'] if not any(r.element == 'U' for r in usable) else []})
+        grouped = {}
+        for row in rows:
+            if row.confirmed and row.fraction_id:
+                grouped.setdefault(row.fraction_id, []).append(row)
+        for overview in client.overview(fraction_ids=fraction_ids):
+            runs = fraction_runs(client, overview)
+            preview = {**overview, 'runs': runs}
+            item, _, _ = _publication_plan(overview, _preview_runs(preview, grouped[overview['fraction_id']]), selections, trip_selections)
+            publication.append(item)
         return {'dry_run': True, 'attach': plan, 'publish': publication, 'selections': selections or {},
                 'trip_selections': trip_selections or {}, 'make_current': make_current}
     acquisitions = attach_runs(client, lab_id, rows)
     if any(a.get('queued') for a in acquisitions):
         return {'attach': plan, 'queued': acquisitions}
-    fraction_ids = sorted({r.fraction_id for r in rows if r.confirmed and r.fraction_id})
-    revisions, skipped = [], []
-    overviews = client.overview(fraction_ids=fraction_ids)
+    revisions, skipped, undecided, publication, decided = [], [], [], [], []
+    for overview in client.overview(fraction_ids=fraction_ids):
+        runs = fraction_runs(client, overview)
+        overview = {**overview, 'runs': runs, 'runs_truncated': False}
+        item, chosen, trips = _publication_plan(overview, runs, selections, trip_selections)
+        publication.append(item)
+        if item['issues']:
+            undecided.append(item)
+        elif not chosen:
+            skipped.append({'fraction_id': overview['fraction_id'], 'fraction_name': item['fraction_name'],
+                            'reason': 'No usable workbook'})
+        else:
+            decided.append((overview, chosen, trips))
+    overviews = [overview for overview, _, _ in decided]
     parent_ids = [o['current_ratio']['id'] for o in overviews if o.get('current_ratio')]
     parents = publication_details(client, overviews, parent_ids=parent_ids)
     if not set(parent_ids).issubset(parents):
         raise DatabaseError('An opened parent revision is missing or no longer visible. Refresh before publishing.')
     links = client.publication_links(overviews)
     dependencies = {}
-    for overview in overviews:
-        runs = fraction_runs(client, overview)
-        overview = {**overview, 'runs': runs, 'runs_truncated': False}
-        chosen, trips = {}, {}
-        for element in ('Pb', 'U'):
-            choices = workbook_choices(runs, element)
-            requested = (selections or {}).get(overview['fraction_id'], {}).get(element)
-            if requested:
-                choices = [(a, f) for a, f in choices if requested in (f['id'], f['original_name'])]
-            if len(choices) > 1:
-                raise ValueError(f"{overview['fraction_id']} {element}: reruns need an explicit --selection")
-            if requested and not choices:
-                raise ValueError('Requested workbook is not attached: ' + requested)
-            if choices:
-                a, f = choices[0]
-                chosen[element] = f['id']
-                attached = [t for t in a['files'] if t['kind'] == 'trip']
-                requested_trips = (trip_selections or {}).get(overview['fraction_id'], {})
-                if element in requested_trips:
-                    requested_trip = requested_trips[element]
-                    attached = [t for t in attached if requested_trip in (t['id'], t['original_name'])] if requested_trip else []
-                    if requested_trip and not attached:
-                        raise ValueError('Requested Tripoli project is not attached to the chosen workbook')
-                if len(attached) > 1:
-                    raise ValueError('Several attached Tripoli projects; choose explicitly with --trip-selection')
-                if attached:
-                    trips[element] = attached[0]['id']
-        if not chosen:
-            skipped.append({'fraction_id': overview['fraction_id'], 'reason': 'No usable workbook'})
-            continue
+    for overview, chosen, trips in decided:
         parent = overview.get('current_ratio')
         fraction, context = load_fraction(client, overview, chosen, trip_selections=trips,
                                           parent_detail=parents.get(parent['id']) if parent else None)
@@ -115,7 +170,7 @@ def attach_and_publish(client, folders, *, lab_id, author_id, confirm_unique=Fal
                                             details=parents, dependencies=dependencies)
         key = queue_publication(client, spec, make_current=make_current)
         revisions.append(send_publication(client, key))
-    return {'attach': plan, 'revisions': revisions, 'skipped': skipped}
+    return {'attach': plan, 'publish': publication, 'revisions': revisions, 'skipped': skipped, 'undecided': undecided}
 
 
 def saved_server():
@@ -158,6 +213,10 @@ def main(argv=None):
                 trip_selections=json.loads(args.trip_selection.read_text()) if args.trip_selection else None,
                 dry_run=args.dry_run, make_current=args.make_current, allow_legacy=not args.require_shared_masks)
         print(canonical_json(result))
+        if not args.dry_run and result.get('undecided'):
+            for item in result['undecided']:
+                print('; '.join(item['issues']), file=sys.stderr)
+            return 1
         return 0
     except (DatabaseError, ValueError, OSError) as e:
         print(str(e), file=sys.stderr)

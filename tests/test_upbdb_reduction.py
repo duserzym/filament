@@ -252,8 +252,8 @@ def test_headless_dry_run_reruns_and_publication(connection, tmp_path):
     # A genuinely different workbook is a rerun; an identical copy dedupes.
     sheets[1][1][99, 0] = 'SYNTHETIC rerun'
     write_xls(copy, sheets)
-    with pytest.raises(ValueError, match='reruns need'):
-        attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True)
+    undecided = attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True)
+    assert 'reruns need' in undecided['undecided'][0]['issues'][0]
     result = attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True,
                                 selections={FRACTION: {'Pb': original.name}})
     assert len(result['revisions']) == 1

@@ -17,6 +17,7 @@ class FakeServer:
         self.counter = 100
         self.uploads, self.blobs, self.bundles, self.acquisitions, self.parameters, self.ratios = {}, {}, {}, {}, {}, {}
         self.current = None
+        self.currents = {}
         self.date = None
         self.requests, self.idempotency = [], {}
         self.offline = self.drop_chunk = self.corrupt_download = self.drop_acquisition = False
@@ -268,7 +269,9 @@ class FakeServer:
             assert data['revision_hash'] == sha256(canonical_json(outer)), 'Revision envelope hash differs'
             row = parse_canonical(data['canonical_row'])
             assert data['row_hash'] == sha256(data['canonical_row'])
-            assert row['Contract'] == 'idtims-fractions/1' and row['Fraction ID'] == 'z1' and row['Fraction UID'] == FRACTION
+            context = self.fraction_contexts[data['fraction_id']]
+            assert row['Contract'] == 'idtims-fractions/1'
+            assert row['Fraction ID'] == context['name'] and row['Fraction UID'] == context['id']
             assert data['parameters_id'] in self.parameters and data['session_blob_id'] in self.blobs
             assert data['author_id'] == AUTHOR
             roles = set()
@@ -322,19 +325,31 @@ class FakeServer:
             record = revisions.get(path.split('/')[1])
             return Response(200, {}, record) if record and not record.get('hidden') else self.error(404, 'not_found')
         if path == 'fractions':
-            if q.get('fraction_ids') and FRACTION not in q['fraction_ids'].split(','):
-                return Response(200, {}, [])
-            runs = [a for a in self.acquisitions.values() if a.get('fraction_id') == FRACTION]
-            return self.paged([{'fraction_id': FRACTION, 'sample_id': SAMPLE, 'batch_id': self.fraction_contexts[FRACTION].get('batch_id'), 'name': 'z1', 'runs': runs[:100],
-                'runs_truncated': len(runs) > 100, 'current_ratio': self.ratios.get(self.current), 'current_date': self.date,
-                'latest_ratio': max(self.ratios.values(), key=lambda r: r['id'], default=None), 'ratio_revision_count': len(self.ratios),
-                'date_stale': bool(self.date)}], q)
+            rows = []
+            for fraction_id, context in self.fraction_contexts.items():
+                if q.get('fraction_ids') and fraction_id not in q['fraction_ids'].split(','):
+                    continue
+                runs = [a for a in self.acquisitions.values() if a.get('fraction_id') == fraction_id]
+                ratios = [r for r in self.ratios.values() if r['fraction_id'] == fraction_id]
+                current = self.current if fraction_id == FRACTION else self.currents.get(fraction_id)
+                date = self.date if fraction_id == FRACTION else None
+                rows.append({'fraction_id': fraction_id, 'sample_id': context['sample']['id'],
+                    'sample_name': context['sample']['name'], 'batch_id': context.get('batch_id'),
+                    'name': context['name'], 'runs': runs[:100], 'runs_truncated': len(runs) > 100,
+                    'current_ratio': self.ratios.get(current), 'current_date': date,
+                    'latest_ratio': max(ratios, key=lambda r: r['id'], default=None),
+                    'ratio_revision_count': len(ratios), 'date_stale': bool(date)})
+            return self.paged(rows, q)
         if path.endswith('/current'):
             revision = self.ratios[data['revision_id']]
             assert data['revision_hash'] == revision['revision_hash']
-            if self.current != data['expected_current_id'] or revision['parent_id'] != data['expected_parent_id']:
-                return self.error(409, 'current_conflict', current_id=self.current, parent_id=revision['parent_id'])
-            self.current = revision['id']
-            return Response(200, {}, {'fraction_id': FRACTION, 'ratio_id': self.current, 'date_id': None,
+            fraction_id = revision['fraction_id']
+            current = self.current if fraction_id == FRACTION else self.currents.get(fraction_id)
+            if current != data['expected_current_id'] or revision['parent_id'] != data['expected_parent_id']:
+                return self.error(409, 'current_conflict', current_id=current, parent_id=revision['parent_id'])
+            self.currents[fraction_id] = revision['id']
+            if fraction_id == FRACTION:
+                self.current = revision['id']
+            return Response(200, {}, {'fraction_id': fraction_id, 'ratio_id': revision['id'], 'date_id': None,
                                          'date_stale': bool(self.date), 'revision_hash': revision['revision_hash']})
         raise AssertionError((method, path, q, data))

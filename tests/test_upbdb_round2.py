@@ -296,7 +296,10 @@ def test_headless_multiple_parents_use_bulk_details(connection, monkeypatch):
     overviews = [{'fraction_id': str(UUID(int=700 + i)), 'current_ratio': {'id': revision_id},
                   'runs': [{'element': 'Pb', 'files': [{'id': str(UUID(int=800 + i)), 'kind': 'xls'}]}]}
                  for i, revision_id in enumerate(ids)]
-    monkeypatch.setattr(publish, 'scan_folders', lambda folders: [])
+    from rawtims.upbdb_workflow import AttachRun
+    rows = [AttachRun('synthetic', 'Pb', fraction_id=o['fraction_id'], confirmed=True) for o in overviews]
+    monkeypatch.setattr(publish, 'scan_folders', lambda folders: rows)
+    monkeypatch.setattr(publish, 'suggest_runs', lambda *args: rows)
     monkeypatch.setattr(publish, 'attach_runs', lambda *args: [])
     monkeypatch.setattr(client, 'overview', lambda **kw: overviews)
     opened = []

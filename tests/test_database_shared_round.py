@@ -268,8 +268,9 @@ def test_multiple_trip_scan_dry_plan_and_explicit_headless_selection(connection,
     assert choice['choice_required'] and sorted(choice['projects']) == sorted(names)
     assert plan['publish'][0]['trip_choice_required'] and not plan['publish'][0]['trip_replay']
     assert not server.acquisitions and not server.ratios
-    with pytest.raises(ValueError, match='Several attached Tripoli'):
-        attach_and_publish(client, [folder], **kw)
+    undecided = attach_and_publish(client, [folder], **kw)
+    assert undecided['undecided'][0]['fraction_name'] == 'SYNTHETIC z1'
+    assert names[0] in undecided['undecided'][0]['issues'][0]
     assert not server.ratios
     selected = {FRACTION: {'U': names[1]}}
     result = attach_and_publish(client, [folder], trip_selections=selected, **kw)

@@ -48,7 +48,7 @@ def signed_manifest(tmp_path):
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("Self Test.app/Contents/MacOS/Self Test", SELF_TEST_DATA)
     manifest = tmp_path / "latest.json"
-    manifest.write_text(json.dumps({"version": "9.0.0", "notes": "Lab notes",
+    manifest.write_text(json.dumps({"version": branding.VERSION, "notes": "Lab notes",
         "platforms": {platform_key(): {"url": archive.as_uri(), "signature": sign(archive.read_bytes())}}}))
     return manifest, archive
 
@@ -107,6 +107,7 @@ def test_cli_self_test_with_offline_file_manifest(tmp_path, monkeypatch, signed_
     assert report["manifest"]["status"] == ("error" if tampered else "ok")
     if not tampered:
         assert report["manifest"]["archive_verified"] is True
+        assert report["manifest"]["version"] == branding.VERSION
 
 
 def test_cli_dispatch_precedes_qt_imports(tmp_path, signed_manifest):
@@ -139,6 +140,7 @@ runpy.run_module("rawtims_gui.main", run_name="__main__")
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert json.loads(output.read_text())["manifest"]["archive_verified"] is True
+    assert json.loads(output.read_text())["manifest"]["version"] == branding.VERSION
 
 
 def test_normal_headless_cli_does_not_build_update_config(tmp_path, monkeypatch):
@@ -185,7 +187,7 @@ def test_window_update_controls_fit_1280x800(app, qt_settings_folder, theme, lay
         build_application(["updates-test"], theme_mode="light")
 
 
-@pytest.mark.parametrize("previous,show", [(None, False), ("0.1.0", True), (branding.VERSION, False), ("9.0.0", False)])
+@pytest.mark.parametrize("previous,show", [(None, False), ("0.3.2", True), (branding.VERSION, False), ("9.0.0", False)])
 def test_whats_new_once_after_version_change(app, tmp_path, previous, show):
     prefs = QtCore.QSettings(str(tmp_path / "updates.ini"), QtCore.QSettings.Format.IniFormat)
     prefs.setValue("updates/channel", "beta")
