@@ -15,6 +15,7 @@ import numpy as np
 
 from rawtims.fractions import require_shared_selection
 from rawtims.mapping import ratio_stats
+from rawtims.tripoli_exact import tripoli_statistics
 
 
 def java_double(value: float) -> str:
@@ -123,18 +124,9 @@ def og_text(analysis, *, source_name='', produced_on: date, keys=None) -> str:
     means, errors = [], []
     for column, mask in zip(values.T, effective.T):
         accepted = column[mask & np.isfinite(column) & (column > 0)]
-        n = len(accepted)
-        total = squares = 0.
-        # C# accumulates left to right; Python 3.12+'s sum(float) uses a
-        # compensated algorithm and would alter OG's cancellation behavior.
-        for x in accepted:
-            total += float(x)
-            squares += float(x)*float(x)
-        mean = total / n if n else 0.
-        variance = (squares-total*total/n)/(n-1) if n > 1 else 0.
-        se = math.sqrt(variance) / math.sqrt(n) if variance >= 0 and n else (math.nan if n else 0.)
-        means.append(mean)
-        errors.append(100*se/mean if mean else 0.)
+        stats = tripoli_statistics(accepted)
+        means.append(stats.mean)
+        errors.append(stats.se_pct)
     lines += [''.join(_e9(x)+'\t' for x in means), ''.join(_e9(x)+'\t' for x in errors),
               ''.join(f'{"not frac corr":<16}\t' for _ in names), '']
     for i, row in enumerate(values):

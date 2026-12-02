@@ -15,6 +15,11 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from rawtims import stats as _stats
 from rawtims.analysis import Analysis
 from rawtims.mapping import ElementMapping, MappedRatio, mapped_values, ratio_stats
+from rawtims.tripoli_exact import (
+    analysis_tripoli_statistics,
+    is_legacy_replay,
+    legacy_e7,
+)
 from rawtims_gui.plots import format_number, plot_stats
 from rawtims_gui.studio.theme import active_theme
 from rawtims_gui.studio.widgets import set_table_item
@@ -104,6 +109,12 @@ class StatsPanel(QtWidgets.QWidget):
         self.detail.setObjectName("SecondaryText")
         self.detail.setVisible(detail_only)
         layout.addWidget(self.detail)
+        self.tripoli_exact = QtWidgets.QLabel()
+        self.tripoli_exact.setObjectName("SecondaryText")
+        self.tripoli_exact.setWordWrap(True)
+        self.tripoli_exact.setToolTip("Last digits can differ because legacy Tripoli accumulates accepted cycles in order using naive sums.")
+        self.tripoli_exact.hide()
+        layout.addWidget(self.tripoli_exact)
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(6)
         label = QtWidgets.QLabel("Blocks of")
@@ -163,11 +174,17 @@ class StatsPanel(QtWidgets.QWidget):
     def _fill_blocks(self, *_args) -> None:
         analysis = self.analysis
         key = self.block_function.currentData()
+        self.tripoli_exact.hide()
         if analysis is None or key is None:
             self.block_table.setRowCount(0)
             self.weighted.clear()
+            self.detail.clear()
             return
         mapped = self._mapped(key)
+        if is_legacy_replay(analysis) and (mapped is not None or analysis.function(key).is_ratio):
+            exact = analysis_tripoli_statistics(analysis, key, mapped=mapped)
+            self.tripoli_exact.setText(f"Tripoli-exact · mean {legacy_e7(exact.mean)} · 1σ % SE {legacy_e7(exact.se_pct)}")
+            self.tripoli_exact.show()
         if mapped is not None and (mapped.inverted or not analysis.function(key).is_ratio):
             values, include = mapped_values(analysis, mapped)
             per_block = _stats.block_stats(values, include, analysis.run.block, is_ratio=True, ratio_mode=analysis.settings.stat_mode)  # type: ignore[arg-type]

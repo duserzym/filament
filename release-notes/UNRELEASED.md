@@ -1,0 +1,2 @@
+- Imported legacy Tripoli clipboard values now match its cycle-order arithmetic and eight-digit formatting. Function detail shows the Tripoli-exact values alongside stable statistics.
+- Strict parity audits report exact text matches, support more sheet/fraction names, tolerate empty workbooks, and identify the saved project used in the sheet, including selections from the same workbook. They retain numerical roundoff bounds outside clipboard checks and show missing sheet coverage or failed checks clearly.

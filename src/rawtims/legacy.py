@@ -10,6 +10,7 @@ from rawtims.exports import CLIPBOARD_SEPARATOR, CLIPBOARD_SUFFIX, legacy_e7
 from rawtims.mapping import ElementMapping
 from rawtims.rules import propose
 from rawtims.stats import Stats, describe
+from rawtims.tripoli_exact import TripoliStatistics, tripoli_statistics
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ class LegacyRow:
     key: str
     name: str
     stats: Stats
+    clipboard_stats: TripoliStatistics | None = None
 
 
 @dataclass(frozen=True)
@@ -29,8 +31,8 @@ class LegacyComparison:
     @property
     def clipboard_text(self) -> str:
         return ''.join(f'{r.name}{CLIPBOARD_SEPARATOR}{CLIPBOARD_SUFFIX}\r\n'
-                       f'{legacy_e7(r.stats.mean)}\r\n{legacy_e7(r.stats.se_pct)}\r\n\r\n'
-                       for r in self.rows)
+                       f'{legacy_e7(s.mean)}\r\n{legacy_e7(s.se_pct)}\r\n\r\n'
+                       for r in self.rows for s in [r.clipboard_stats or r.stats])
 
 
 def legacy_comparison(analysis: Analysis, mapping: ElementMapping, rule: str | None = None) -> LegacyComparison:
@@ -66,7 +68,9 @@ def legacy_comparison(analysis: Analysis, mapping: ElementMapping, rule: str | N
         for key, rows in proposal.rejected.items():
             masks[key][list(rows)] = False
     rows = tuple(LegacyRow(e.ratio, e.key, f'1/({e.name})' if e.inverted else e.name,
-                           describe(values[e.key], masks[e.key], mode='arithmetic')) for e in entries)
+                           describe(values[e.key], masks[e.key], mode='arithmetic'),
+                           tripoli_statistics(values[e.key][masks[e.key] & np.isfinite(values[e.key]) & (values[e.key] > 0)]))
+                 for e in entries)
     for mask in masks.values():
         mask.setflags(write=False)
     source = (f'{rule} per ratio, from individually valid cycles in included blocks' if rule else

@@ -18,6 +18,8 @@ file; an inverted mapping is written ``1/(<name>)`` with the inverted values.
 The default is the legacy clipboard format: C# ``E7`` numbers, CRLF lines,
 and a blank line after every block, including the last. ``full_precision=True``
 keeps all digits (Python ``repr``) with the same block structure.
+Imported legacy projects use compatibility cycle-order arithmetic for these
+clipboard values; other exports and Analysis keep stable statistics.
 
 **Cycles CSV.** One header row (no comment lines), then one row per cycle:
 ``Block``, ``Cycle``, ``Time (s)``, then for each function two columns,
@@ -30,16 +32,21 @@ included. UTF-8, comma, ``\\n`` line endings, numbers in full precision.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import csv
 import io
 import math
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 from rawtims.analysis import Analysis
 from rawtims.fractions import Fraction, FractionError, require_shared_selection
 from rawtims.mapping import MappingError, element_ratios, ratio_stats
+from rawtims.tripoli_exact import (
+    analysis_tripoli_statistics,
+    is_legacy_replay,
+    legacy_e7,
+)
 
 CLIPBOARD_SEPARATOR = "  "
 CLIPBOARD_SUFFIX = "(Mean, %StdErr)"
@@ -62,6 +69,8 @@ def clipboard_entries(fraction: Fraction, element: str) -> list[tuple[str, float
             continue
         try:
             stats = ratio_stats(analysis, mapped)
+            if is_legacy_replay(analysis):
+                stats = analysis_tripoli_statistics(analysis, mapped.key, mapped=mapped)
         except MappingError as error:
             raise FractionError(str(error)) from None
         name = f"1/({mapped.name})" if mapped.inverted else mapped.name
@@ -71,14 +80,6 @@ def clipboard_entries(fraction: Fraction, element: str) -> list[tuple[str, float
 
 def _number(value: float) -> str:
     return "" if value is None or (isinstance(value, float) and math.isnan(value)) else repr(float(value))
-
-
-def legacy_e7(value: float) -> str:
-    """C# ``ToString("E7")``: eight significant digits and a signed, 3-digit exponent."""
-    if not math.isfinite(value):
-        return "NaN" if math.isnan(value) else ("-Infinity" if value < 0 else "Infinity")
-    mantissa, exponent = format(value, ".7E").split("E")
-    return f"{mantissa}E{int(exponent):+04d}"
 
 
 def clipboard_text(fraction: Fraction, element: str | None = None, *, separator: str = CLIPBOARD_SEPARATOR,
@@ -120,4 +121,4 @@ def write_cycles_csv(analysis: Analysis, path: str | os.PathLike[str], keys: Seq
     return path
 
 
-__all__ = ["CLIPBOARD_SEPARATOR", "CLIPBOARD_SUFFIX", "clipboard_entries", "clipboard_text", "legacy_e7", "cycles_csv_text", "write_cycles_csv"]
+__all__ = ["CLIPBOARD_SEPARATOR", "CLIPBOARD_SUFFIX", "clipboard_entries", "clipboard_text", "cycles_csv_text", "legacy_e7", "write_cycles_csv"]
