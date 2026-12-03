@@ -52,7 +52,12 @@ def combine(results, *, inflate=True) -> CombinedComposition:
     if len(results) == 1:
         return CombinedComposition(readonly(values[0]), readonly(covariances[0]), None, 1, False)
     covariance = np.linalg.inv(np.sum(weights, axis=0))
-    value = covariance@np.sum([w@x for w, x in zip(weights, values)], axis=0)
+    # Center the GLS solve to avoid cancellation between large absolute ratios
+    # in highly correlated covariances (identical records stay exactly equal).
+    anchor = values[0]
+    offsets = np.asarray(values) - anchor
+    value = anchor + np.linalg.solve(np.sum(weights, axis=0),
+                                    np.sum([w@x for w, x in zip(weights, offsets)], axis=0))
     n = len(results)
     chi2 = float(sum((x-value)@w@(x-value) for x, w in zip(values, weights)))
     mswd = chi2/(3*(n-1)) if n > 1 else None
@@ -67,8 +72,7 @@ def combine(results, *, inflate=True) -> CombinedComposition:
         for _ in range(1000):
             matrices = np.asarray(covariances) + np.diag((omega * mu)**2)
             w = np.linalg.inv(matrices)
-            cov = np.linalg.inv(w.sum(axis=0))
-            updated = cov @ np.einsum('nij,nj->i', w, values)
+            updated = anchor + np.linalg.solve(w.sum(axis=0), np.einsum('nij,nj->i', w, offsets))
             if np.max(np.abs((updated - mu) / mu)) < 1e-13:
                 mu = updated
                 break

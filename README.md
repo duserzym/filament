@@ -86,6 +86,21 @@ The engine is `src/rawtims/` (no Qt), the GUI `src/rawtims_gui/`; every user-vis
 `src/rawtims/branding.py`. Test fixtures under `tests/fixtures/tripoli/` come from CIRDLES Tripoli and the
 Tripoli manual; see the `NOTICE` there and `tests/fixtures/MANIFEST.toml`.
 
+The Pb composition API test targets a **throwaway** upbdb (contract checked against
+`c765b67`). Set `UPBDB_URL` to its base URL and `UPBDB_TOKEN` to a write-capable
+token with lab membership, then run:
+
+```sh
+env -u PYTHONPATH QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -m live tests/test_pbcomp_live.py -q
+```
+
+It creates invented samples, DS74 calibrations, fractions, original workbook
+attachments and current revisions, then checks both uncertainty schemes against
+the stored ratios and covariance. Records remain on the throwaway server.
+`UPBDB_LAB_ID` optionally selects a lab; otherwise the test uses the first writable
+membership. Both credentials and explicit `-m live` are required; ordinary test
+runs skip it even when credentials are present.
+
 Builds stamp the version from the checkout's `pyproject.toml`, independent of the
 venv's editable metadata. A frozen version mismatch fails even with
 `BUILD_ARGS=--no-smoke-test`, before any archive is created. `--version-output FILE`

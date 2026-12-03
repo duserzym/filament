@@ -11,6 +11,10 @@ from test_pbcomp_workflow import session_pair
 from rawtims_gui import main as gui
 from rawtims_gui.studio.theme import active_theme, build_application
 
+# These tests exercise Qt workers and workbook parsing together. A fresh Qt
+# process avoids QObject lifetime state inherited from other GUI test modules.
+pytestmark = pytest.mark.isolated
+
 
 @pytest.fixture
 def window(qt_settings_folder):
@@ -259,3 +263,46 @@ def test_publication_dialog_preview_retry_and_conflict_reload(window, tmp_path):
     wait()
     assert dialog.key is None and not dialog.publish_button.isEnabled()
     dialog.close()
+
+
+@pytest.mark.parametrize('step,expected', [('L12', 'l12'), ('L3', ''), ('L1234', '')])
+def test_fraction_dialog_suggests_names_and_keeps_invalid_edits_open(window, tmp_path, monkeypatch, step, expected):
+    from test_pbcomp_publication import PbServer, Tokens
+    from upbdb_fake import LAB, SAMPLE
+
+    from rawtims.upbdb import Client
+    from rawtims_gui.pb_composition_publication import PbCompositionPublishDialog
+    server = PbServer()
+    client = Client('https://synthetic.invalid', cache_dir=tmp_path/'cache', transport=server, token_store=Tokens())
+    client.use_token()
+    window.set_reduction_mode('pb_composition')
+    panel = window.pb_composition
+    panel.restore(session_pair(tmp_path).to_dict())
+    publish = PbCompositionPublishDialog(client, panel)
+    publish.lab.setText(LAB)
+    publish.samples.blockSignals(True)
+    publish.samples.addItem('Synthetic sample', {'id': SAMPLE, 'name': 'Synthetic sample'})
+    publish.samples.blockSignals(False)
+    publish.show_fractions(([server.pb_fraction, {**server.pb_fraction, 'name': 'z1', 'run_kind': 'sample'}], []))
+    assert publish.fraction_names == ['l3', 'z1']
+    def edit(dialog):
+        name = dialog.findChild(QtWidgets.QLineEdit, 'fraction_name')
+        leach = dialog.findChild(QtWidgets.QLineEdit, 'leach_step')
+        buttons = dialog.findChild(QtWidgets.QDialogButtonBox)
+        leach.setText(step)
+        assert name.text() == expected
+        assert '1–3 lowercase letters' in name.toolTip()
+        name.setText('Invented invalid name')
+        name.textEdited.emit(name.text())
+        buttons.accepted.emit()
+        assert dialog.result() != QtWidgets.QDialog.DialogCode.Accepted
+        assert any('1–3 lowercase letters' in label.text() for label in dialog.findChildren(QtWidgets.QLabel))
+        name.setText(expected)
+        buttons.accepted.emit()
+        return dialog.result()
+    monkeypatch.setattr(QtWidgets.QDialog, 'exec', edit)
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'question', lambda *_args: QtWidgets.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(publish, 'start', lambda action, done: done(action()))
+    publish.new_fraction()
+    assert server.created_fractions[0]['name'] == (expected or 'a1')
+    publish.close()

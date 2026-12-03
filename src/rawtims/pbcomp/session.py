@@ -40,11 +40,37 @@ def composition_text(value, uncertainty):
     return f'{value:.{decimals}f}', f'{uncertainty:.{decimals}f}'
 
 
-def name_key(name):
+def _name_identity(name):
     text = Path(name).stem.casefold()
-    text = re.sub(r'^\s*\d+[\s_.-]+', '', text)
-    text = re.sub(r'(?<![a-z])(?:ic|ds)(?![a-z])', ' ', text)
-    return ' '.join(re.findall(r'[a-z]+\d*|\d+', text))
+    leading = re.match(r'^\s*(\d+)[\s_.-]+', text)
+    order = int(leading[1]) if leading else None
+    if leading:
+        text = text[leading.end():]
+    tokens = re.findall(r'[a-z]+\d*|\d+', text)
+    marker = r'(?:ic|ds(?:74)?|dyn\d*)'
+    if len(tokens) > 1 and tokens[-1].isdigit() and re.fullmatch(marker, tokens[-2]):
+        tokens.pop()  # Instrument serial, only after a run marker.
+    tokens = [t for t in tokens if not re.fullmatch(marker, t)]
+    # Phoenix positions precede the specimen. Strip the two position slots,
+    # retaining sample tokens such as XY9 (and single-letter samples like A1).
+    if (len(tokens) >= 4 and all(re.fullmatch(r'[a-km-z]\d+', t) for t in tokens[:2])
+            and any(re.fullmatch(r'l\d+', t) for t in tokens[3:])):
+        tokens = tokens[2:]
+    return ' '.join(tokens), order
+
+
+def name_key(name):
+    return _name_identity(name)[0]
+
+
+def _matching_runs(left, right):
+    # An informative file name takes precedence over generic instrument metadata.
+    for attribute in ('file_name', 'analysis_filename', 'serial_number'):
+        a, ao = _name_identity(getattr(left.data, attribute))
+        b, bo = _name_identity(getattr(right.data, attribute))
+        if a and b:
+            return a == b and (ao is None or bo is None or ao == bo)
+    return False
 
 
 @dataclass
@@ -145,22 +171,16 @@ class CompositionSession:
             if run.role != 'IC':
                 continue
             pair = old.get(run.id, Pair(name_key(run.data.file_name), run.id))
-            if pair.ds not in self.runs or (pair.ds and self.runs[pair.ds].role != 'DS'):
+            if not pair.confirmed or pair.ds not in self.runs or (pair.ds and self.runs[pair.ds].role != 'DS'):
                 pair.ds, pair.confirmed = None, False
             if pair.ds in used:
                 pair.ds, pair.confirmed = None, False
             if pair.ds is None:
-                for attribute in ('file_name', 'analysis_filename', 'serial_number'):
-                    key = name_key(getattr(run.data, attribute))
-                    if not key:
-                        continue
-                    same_ic = [r for r in self.runs.values() if r.role == 'IC'
-                               and name_key(getattr(r.data, attribute)) == key]
-                    matches = [r for r in self.runs.values() if r.role == 'DS'
-                               and r.id not in used and name_key(getattr(r.data, attribute)) == key]
-                    if len(same_ic) == len(matches) == 1:
+                matches = [r for r in self.runs.values() if r.role == 'DS' and _matching_runs(run, r)]
+                if len(matches) == 1 and matches[0].id not in used:
+                    same_ic = [r for r in self.runs.values() if r.role == 'IC' and _matching_runs(r, matches[0])]
+                    if len(same_ic) == 1:
                         pair.ds = matches[0].id
-                        break
             if pair.ds:
                 used.add(pair.ds)
             pairs.append(pair)

@@ -10,6 +10,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['QT_SCALE_FACTOR'] = '1'
 from PIL import Image
 from PySide6 import QtCore, QtTest, QtWidgets
+from rawtims.branding import CACHE_DIR_NAME
 from rawtims_gui import main as gui
 from rawtims_gui.studio.theme import build_application
 
@@ -19,7 +20,7 @@ OUT = ROOT / 'docs/site/images'
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='filament-docs-') as scratch:
+    with tempfile.TemporaryDirectory(prefix=f'{CACHE_DIR_NAME}-docs-') as scratch:
         os.environ['RAWTIMS_CACHE_DIR'] = scratch
         settings = QtCore.QSettings(str(Path(scratch) / 'settings.ini'), QtCore.QSettings.Format.IniFormat)
         gui.app_settings = lambda: settings

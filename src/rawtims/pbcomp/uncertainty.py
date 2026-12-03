@@ -120,6 +120,10 @@ def propagate(T, M, U, T_se_pct, M_se_pct, U_se_pct, solution, *, scheme="hameli
     VU = covariance_from_se(np.asarray(U)[:3], U_se_pct)
     Vu, hs, hr = hamelin_linear_2025(np.asarray(U)[:3], VT, VM, VU, solution)
     VN = rudge_exponential(T, M, np.asarray(U)[:3], VT, VM, VU, solution)
+    # Matrix products can differ across the diagonal by floating point roundoff.
+    # Store one symmetric result locally and remotely (upbdb requires equality).
+    Vu = (Vu + Vu.T)/2
+    VN = (VN + VN.T)/2
     es, er = _exponential_errors(VN, solution)
     sigmas, rhos = (hs, hr) if scheme == SCHEMES[0] else (es, er)
     if not np.all(np.isfinite([*sigmas, *rhos])):

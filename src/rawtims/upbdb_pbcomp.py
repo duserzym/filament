@@ -54,40 +54,97 @@ def api_list(client, endpoint, **params):
 
 def spike_versions(client, lab_id=None):
     choices = []
-    for spike in api_list(client, 'tims/spikes', **({'lab_id': lab_id} if lab_id else {})):
+    journal = client.reduction_journal()
+    offered = set()
+    # The list endpoint has no lab_id filter. Subfractions carry ownership;
+    # public calibrations remain available alongside the selected lab's.
+    for spike in api_list(client, 'tims/spikes'):
         if str(spike.get('spike_type')) != '74':
             continue
-        versions = spike.get('versions') or [spike.get('current_version') or spike]
-        for version in versions:
-            data = {'spike_type': '74', 'id': spike.get('registry_id', spike['id']),
-                    'version': str(version.get('version', version.get('id', ''))), 'ratios': version.get('ratios', {})}
-            load_spike(data)  # No missing errors or inferred uncertainty.
-            version_id = version.get('version_id', version.get('id'))
-            choices.append({'label': f"{spike.get('name', data['id'])} / {data['version']}", 'data': data,
-                            'version_id': version_id,
-                            'content_hash': version.get('content_hash', version.get('sha256')),
-                            'current': bool(version.get('is_current') or version_id == spike.get('current_version_id')
-                                            or version == spike.get('current_version'))})
+        for sub in spike['subfractions']:
+            if lab_id and sub.get('lab_id') not in (None, lab_id):
+                continue
+            for version in sub['versions']:
+                if version.get('status') == 'withdrawn':
+                    continue
+                version_id = uid(version['id'])
+                if version_id in offered:
+                    continue
+                offered.add(version_id)
+                path = 'tims/spikes/versions/' + version_id
+                key = 'pbcomp-read:' + path
+                page = client._get(path, journal.get(key))
+                journal.put(key, page)
+                detail = page['payload']
+                content_hash = detail['content_sha256']
+                if (content_hash != version['content_sha256']
+                        or not re.fullmatch('[0-9a-f]{64}', content_hash)):
+                    raise ValueError('Spike calibration changed while loading; reload spike versions')
+                data = {'spike_type': '74', 'id': detail['registry_id'],
+                        'version': str(detail['version']), 'ratios': detail['composition']['ratios']}
+                load_spike(data)  # No missing errors or inferred uncertainty.
+                choices.append({'label': f"{spike['name']} / {sub['name'] or sub['sub_id']} / {data['version']}",
+                                'data': data, 'version_id': version_id, 'content_hash': content_hash,
+                                'current': bool(detail['is_current'])})
     return choices
 
 
-def fraction_payload(sample_id, name, mineral, material, leach_step):
+FRACTION_NAME_PATTERN = r'[a-z]{1,3}[0-9]{1,3}[a-z]?'
+FRACTION_NAME_HELP = 'Use 1–3 lowercase letters, 1–3 digits, and an optional final lowercase letter (e.g. l3 or l12a; at most 7 characters). Leave blank for a server-assigned name.'
+
+
+def validate_fraction_name(name):
+    if name is not None and not re.fullmatch(FRACTION_NAME_PATTERN, name):
+        raise ValueError(FRACTION_NAME_HELP)
+
+
+def suggested_fraction_name(leach_step, existing_names=()):
+    """Only propose a valid, unused sample-local name; blank delegates to upbdb."""
+    name = leach_step.strip().lower()
+    if (re.fullmatch(FRACTION_NAME_PATTERN, name)
+            and name not in {n.lower() for n in existing_names}):
+        return name
+    return ''
+
+
+def fraction_payload(sample_id, name, mineral, material, leach_step, *, lab_id=None, notes=''):
     step = leach_step.strip() or None
-    match = re.fullmatch(r'[Ll](\d+)', step or '')
-    return {'sample': uid(sample_id), 'name': name.strip(), 'run_kind': 'pb_composition',
+    if step and len(step) > 12:
+        raise ValueError('Leach step must be at most 12 characters')
+    match = re.fullmatch(r'[Ll]([0-9]+)', step or '')
+    ordinal = int(match[1]) if match else None
+    if ordinal is not None and ordinal > 2**31 - 1:
+        raise ValueError('Leach step ordinal must fit a 32-bit integer')
+    name = name.strip() if name else None
+    validate_fraction_name(name)
+    return {'sample_id': uid(sample_id), **({'name': name} if name else {}), 'run_kind': 'pb_composition',
             'mineral': mineral, 'material': material, 'leach_step': step,
-            'leach_step_ordinal': int(match[1]) if match else None}
+            'leach_step_ordinal': ordinal, 'notes': notes,
+            **({'lab_id': uid(lab_id)} if lab_id else {})}
 
 
 def create_fraction(client, payload, *, confirmed=False):
     if not confirmed:
         raise ValueError('Confirm creation of this Pb composition fraction first')
+    validate_fraction_name(payload.get('name'))
     text = canonical_json(payload)
     journal = client.reduction_journal()
     key = 'pbcomp-fraction:' + sha256(text)
     if journal.get(key):
         return journal.get(key)
-    result = client._request('POST', 'fractions', payload=payload,
+    wire_key = 'pbcomp-fraction-payload:' + sha256(text)
+    wire = journal.get(wire_key)
+    if wire is None:
+        wire = dict(payload)
+        if wire.get('name') and any(
+            f['name'].lower() == wire['name'] for f in api_list(client, 'fractions', sample=wire['sample_id'])
+        ):
+            # upbdb serializes creation on the sample and allocates the next
+            # mineral name when omitted. Pin these bytes even if its reply is lost.
+            wire.pop('name')
+        journal.put_if_absent(wire_key, wire)
+        wire = journal.get(wire_key)
+    result = client._request('POST', 'fractions', payload=wire,
                              headers={'Idempotency-Key': journal.reserve('request:' + key)}).payload
     journal.put(key, result)
     return result
@@ -104,8 +161,8 @@ def prepare_publication(client, session, pair, target):
     if target.get('run_kind') != 'pb_composition':
         raise ValueError('Choose a pb_composition fraction')
     result = session.result(pair)
-    for cov in (result.covariance,):
-        if not np.allclose(cov, cov.T, rtol=1e-12, atol=0):
+    for cov in (result.covariance, result.VN, result.Vu):
+        if not np.all(np.isfinite(cov)) or not np.array_equal(cov, cov.T):
             raise ValueError('Publication requires a symmetric covariance')
         try:
             np.linalg.cholesky(cov)
@@ -186,7 +243,7 @@ def send_publication(client, key):
             files = [{'kind': 'xls', 'blob_id': blob, 'original_name': original['name']}]
             identity = sha256(canonical_json({'fraction': body['fraction_id'], 'role': role, 'hash': original['sha256']}))
             acquisition = client.create_acquisition({'lab_id': spec['lab_id'], 'fraction_id': body['fraction_id'],
-                'element': 'Pb', 'role': 'pb_' + role, 'name': original['name'], 'files': files,
+                'element': 'Pb', 'role': 'pb_' + role, 'run_name': original['name'], 'files': files,
                 'content_key': acquisition_content_key([{'kind': 'xls', 'sha256': original['sha256']}])}, identity=identity)
             if acquisition.get('fraction_id') != body['fraction_id'] or acquisition.get('role') != 'pb_' + role or acquisition.get('element') != 'Pb':
                 raise ValueError('Existing acquisition has a different fraction, element or role; reconcile it explicitly')
@@ -194,7 +251,7 @@ def send_publication(client, key):
         step = 'Save pbcomp parameters'
         text = canonical_json(spec['parameters'])
         parameters = client._allocated_post('parameter-sets', {'lab_id': spec['lab_id'], 'schema_name': 'pbcomp',
-            'schema_version': 1, 'canonical_json': text, 'sha256': sha256(text)},
+            'schema_version': '1', 'canonical_json': text, 'sha256': sha256(text)},
             sha256(canonical_json({'lab_id': spec['lab_id'], 'sha256': sha256(text)})))
         body['parameter_set_id'] = parameters['id']
         step = 'Save Pb composition revision'

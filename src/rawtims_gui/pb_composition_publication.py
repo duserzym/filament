@@ -7,12 +7,14 @@ from PySide6 import QtWidgets
 
 from rawtims.pbcomp.session import CompositionSession
 from rawtims.upbdb_pbcomp import (
+    FRACTION_NAME_HELP,
     PbPublicationError,
     api_list,
     create_fraction,
     fraction_payload,
     prepare_publication,
     send_publication,
+    suggested_fraction_name,
 )
 from rawtims_gui.database_reduction import TaskDialog
 from rawtims_gui.pb_composition import button
@@ -25,6 +27,7 @@ class PbCompositionPublishDialog(TaskDialog):
         self.key = None
         self.conflict = False
         self.currents = []
+        self.fraction_names = []
         form = QtWidgets.QFormLayout()
         self.body.addLayout(form)
         self.pairs = QtWidgets.QComboBox()
@@ -102,6 +105,7 @@ class PbCompositionPublishDialog(TaskDialog):
 
     def sample_changed(self, *_):
         self.invalidate()
+        self.fraction_names = []
         self.fractions.clear()
         sample = self.samples.currentData()
         if not sample:
@@ -113,6 +117,7 @@ class PbCompositionPublishDialog(TaskDialog):
 
     def show_fractions(self, payload):
         fractions, self.currents = payload
+        self.fraction_names = [f['name'] for f in fractions]
         self.fractions.clear()
         for fraction in fractions:
             if fraction.get('run_kind') == 'pb_composition':
@@ -129,6 +134,19 @@ class PbCompositionPublishDialog(TaskDialog):
         dialog.setWindowTitle('Create Pb composition fraction')
         layout = QtWidgets.QFormLayout(dialog)
         name, step = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+        name.setObjectName('fraction_name')
+        step.setObjectName('leach_step')
+        name.setPlaceholderText('e.g. l3; blank = server assigned')
+        name.setToolTip(FRACTION_NAME_HELP)
+        name_edited = False
+        def edited(_):
+            nonlocal name_edited
+            name_edited = True
+        def suggest(text):
+            if not name_edited:
+                name.setText(suggested_fraction_name(text, self.fraction_names))
+        name.textEdited.connect(edited)
+        step.textChanged.connect(suggest)
         step.setPlaceholderText('e.g. L3')
         step.setMaxLength(12)
         mineral = QtWidgets.QComboBox()
@@ -138,18 +156,31 @@ class PbCompositionPublishDialog(TaskDialog):
         for label, control in (('Sample', QtWidgets.QLabel(sample.get('name', sample['id']))),
                                ('Fraction name', name), ('Mineral', mineral), ('Material', material), ('Leach step', step)):
             layout.addRow(label, control)
+        help_label = QtWidgets.QLabel(FRACTION_NAME_HELP + ' If a name is already in use, upbdb assigns the next mineral name.')
+        help_label.setWordWrap(True)
+        layout.addRow(help_label)
+        error_label = QtWidgets.QLabel()
+        error_label.setWordWrap(True)
+        error_label.setMinimumHeight(error_label.fontMetrics().height() * 3)
+        layout.addRow(error_label)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dialog.accept)
+        def accept():
+            try:
+                fraction_payload(sample['id'], name.text(), mineral.currentText(), material.currentText(), step.text(),
+                                 lab_id=self.lab.text().strip())
+            except ValueError as error:
+                error_label.setText(str(error))
+                return
+            dialog.accept()
+        buttons.accepted.connect(accept)
         buttons.rejected.connect(dialog.reject)
         layout.addRow(buttons)
         if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
-        if not name.text().strip():
-            self.message.setText('A fraction name is required.')
-            return
-        payload = fraction_payload(sample['id'], name.text(), mineral.currentText(), material.currentText(), step.text())
+        payload = fraction_payload(sample['id'], name.text(), mineral.currentText(), material.currentText(), step.text(),
+                                   lab_id=self.lab.text().strip())
         answer = QtWidgets.QMessageBox.question(self, 'Confirm fraction creation',
-            f"Create {payload['name']} under {sample.get('name', sample['id'])}?\n"
+            f"Create {payload.get('name', 'a server-named fraction')} under {sample.get('name', sample['id'])}?\n"
             f"{payload['mineral']} · {payload['material']} · {payload['leach_step'] or 'no leach step'}\n"
             f"Leach ordinal: {payload['leach_step_ordinal']}\nThis creates a database fraction.",
             QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
@@ -158,6 +189,7 @@ class PbCompositionPublishDialog(TaskDialog):
             self.start(lambda: create_fraction(self.client, payload, confirmed=True), self.created)
 
     def created(self, fraction):
+        self.fraction_names.append(fraction['name'])
         self.fractions.addItem(fraction['name'], fraction)
         self.fractions.setCurrentIndex(self.fractions.count()-1)
 

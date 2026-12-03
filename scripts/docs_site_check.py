@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 import re
 import tomllib
+from rawtims.branding import APP_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / 'build/site'
@@ -50,8 +51,9 @@ def main():
             count += 1
             raw = unquote(url.path)
             # Material's 404 page uses site-root URLs because its request depth is unknown.
-            if raw.startswith('/filament/'):
-                target = (SITE / raw[len('/filament/'):]).resolve()
+            site_prefix = f'/{APP_NAME}/'
+            if raw.startswith(site_prefix):
+                target = (SITE / raw[len(site_prefix):]).resolve()
             else:
                 target = (path.parent / raw).resolve() if raw else path
             if target.is_dir():

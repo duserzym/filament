@@ -1,7 +1,10 @@
 """Synthetic in-process TIMS server. Rejects incorrect canonical text and hashes."""
 import json
+import math
 import re
 from copy import deepcopy
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from threading import RLock
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -10,6 +13,216 @@ from rawtims.upbdb import ConnectionFailed, Response
 from rawtims.upbdb_transfer import canonical_json, parse_canonical, sha256
 
 LAB, AUTHOR, FRACTION, SAMPLE, BATCH = [str(UUID(int=i)) for i in range(1, 6)]
+
+# Independent copies of c765b67 model rules (full_clean runs after schemas).
+FRACTION_NAME = r'[a-z]{1,3}[0-9]{1,3}[a-z]?'
+MINERAL_LETTERS = dict(zip(
+    ('zircon', 'baddeleyite', 'titanite', 'rutile', 'apatite', 'monazite', 'xenotime', 'other',
+     'k_feldspar', 'plagioclase', 'galena'), 'zbtramxokpg', strict=True))
+SAMPLE_LENGTHS = {
+    **dict.fromkeys(('name', 'size', 'size_unit', 'country', 'state_province', 'county', 'city',
+                     'physiographic_feature', 'collection_method'), 255),
+    **dict.fromkeys(('object_type', 'location_method', 'continent', 'material', 'sub_object_type', 'epoch'), 100),
+    **dict.fromkeys(('locality', 'field_name', 'expedition'), 300),
+    **dict.fromkeys(('classification', 'collector_name', 'current_archive', 'current_archive_contact',
+                     'original_archive', 'original_archive_contact'), 200),
+    **dict.fromkeys(('geological_age', 'geological_unit', 'purpose', 'related_url'), 500),
+    'age_unit': 64, 'igsn': 32, 'parent_igsn': 32, 'collection_date_precision': 8,
+}
+
+
+def text_error(data, lengths, required=()):
+    return any((key in required and not data.get(key)) or
+               (key in data and (not isinstance(data[key], str) or len(data[key]) > size))
+               for key, size in lengths.items())
+
+
+def sample_model_error(data):
+    values = {k: v for k, v in data.items() if not (k == 'igsn' and v is None)}
+    if text_error(values, SAMPLE_LENGTHS, ('name',)):
+        return True
+    if data.get('collection_date_precision', '') not in ('', 'day', 'month', 'year'):
+        return True
+    for field in ('aliases', 'further_material_types'):
+        if field in data and (not isinstance(data[field], list) or any(
+            not isinstance(v, str) or len(v) > 255 for v in data[field]
+        )):
+            return True
+    for field in ('comment', 'locality_description', 'location_description', 'strat_height_note',
+                  'lithology', 'interpreted_environment', 'collector_address'):
+        if field in data and not isinstance(data[field], str):
+            return True
+    try:
+        for field in ('age_min', 'age_max', 'elevation_m', 'strat_height_m'):
+            if data.get(field) is not None and not math.isfinite(data[field]):
+                return True
+        if data.get('id') and UUID(data['id']).version != 7:
+            return True
+        if data.get('expected_updated_at') is not None:
+            return True
+        low, high = data.get('age_min'), data.get('age_max')
+        if low is not None and high is not None and low > high:
+            return True
+        if (low is not None or high is not None) and not data.get('age_unit', '').strip():
+            return True
+        if bool(data.get('size', '').strip()) != bool(data.get('size_unit', '').strip()):
+            return True
+        dates = {k: date.fromisoformat(data[k]) for k in ('collection_date', 'sampling_end_date', 'release_date') if data.get(k)}
+        if ('sampling_end_date' in dates and 'collection_date' in dates
+                and dates['sampling_end_date'] < dates['collection_date']):
+            return True
+        for field, bound in (('latitude', 90), ('longitude', 180)):
+            if data.get(field) is not None:
+                value = Decimal(str(data[field]))
+                if not -bound <= value <= bound or value.as_tuple().exponent < -6:
+                    return True
+        if data.get('collection_year') is not None and not 0 <= data['collection_year'] <= 32767:
+            return True
+        if data.get('related_url') and (urlsplit(data['related_url']).scheme not in ('http', 'https', 'ftp', 'ftps')
+                                        or not urlsplit(data['related_url']).netloc):
+            return True
+    except (ValueError, TypeError, InvalidOperation):
+        return True
+    return False
+
+# Copied from upbdb c765b67. Keep required and allowed fields independent of
+# filament's payload builders so unknown/missing input cannot pass unnoticed.
+INPUT_FIELDS = {
+    # reduction_schemas.BlobUploadIn
+    'uploads': ({'lab_id', 'sha256', 'size_bytes'}, {'lab_id', 'sha256', 'size_bytes'}),
+    # reduction_schemas.AcquisitionIn
+    'acquisitions': ({'lab_id', 'element', 'run_name'}, {
+        'role', 'lab_id', 'fraction_id', 'element', 'barrel', 'position', 'run_name',
+        'instrument', 'acquired_at', 'state', 'note', 'files', 'content_key'}),
+    # reduction_schemas.ParameterIn (schema_version is a STRING; no name allow-list)
+    'parameter-sets': ({'lab_id', 'schema_name', 'schema_version', 'canonical_json', 'sha256'},
+                       {'lab_id', 'schema_name', 'schema_version', 'canonical_json', 'sha256'}),
+    # tims.schemas.TimsFractionIn (sample_id also required by handler without sources)
+    '/v1/fractions': ({'mineral'}, {
+        'material', 'leach_step', 'leach_step_ordinal', 'run_kind', 'sample_weight_mg',
+        'sample_weight_estimated', 'sample_id', 'mineral', 'lab_id', 'name', 'batch_id',
+        'capsule_number', 'status', 'notes', 'sources'}),
+    # tims.schemas.TimsSourceIn
+    'source': (set(), {'loose_grain_id', 'grain_id', 'atlas_grain_id', 'spot_id',
+                      'atlas_spot_id', 'is_fragment', 'fragment_note', 'note'}),
+    # tims.schemas.TimsSolutionIn and TimsVersionIn (live-test provisioning).
+    '/v1/tims/spikes': ({'lab_id', 'registry_id', 'name', 'spike_type', 'first_version'}, {
+        'lab_id', 'registry_id', 'name', 'aliases', 'spike_type', 'isotopes', 'description', 'first_version'}),
+    'spike-version': ({'version', 'composition'}, {'lab_id', 'subfraction', 'subfraction_name', 'version',
+        'status', 'supersedes_id', 'calibrated', 'source', 'source_display', 'locator', 'notes', 'composition'}),
+    # reduction_schemas.FileIn
+    'file': ({'kind', 'original_name'}, {'kind', 'original_name', 'blob_id', 'bundle_id'}),
+    # pb_composition_api.CompositionIn
+    'pb-composition-revisions': ({
+        'fraction_id', 'method', 'spike_version_id', 'spike_content_hash', 'scheme',
+        'r64', 'r74', 'r84', 'cov', 'evidence', 'parameter_set_id', 'engine',
+        'engine_version', 'app_version', 'canonical_row', 'canonical_hash'}, {
+        'fraction_id', 'parent_revision_id', 'method', 'spike_version_id', 'spike_content_hash',
+        'scheme', 'legacy_epsilon_mass', 'r64', 'r74', 'r84', 'cov', 'cov_alt', 'reported',
+        'diagnostics', 'evidence', 'parameter_set_id', 'engine', 'engine_version',
+        'app_version', 'canonical_row', 'canonical_hash', 'warnings', 'citation'}),
+    # pb_composition_api.CompositionCurrentIn (expected_current_id required, nullable)
+    'pb-composition-current': ({'revision_id', 'canonical_hash', 'expected_current_id', 'idempotency_key'},
+                               {'revision_id', 'canonical_hash', 'expected_current_id', 'idempotency_key'}),
+    # samples.api.SampleCreate inherits SamplePatch model fields.
+    '/v1/samples': ({'name'}, {
+        'name', 'id', 'project_id', 'expected_updated_at', 'object_type', 'age_min', 'age_max',
+        'age_unit', 'size', 'size_unit', 'location_method', 'sampling_end_date', 'further_material_types', 'locality',
+        'locality_description', 'continent', 'country', 'state_province', 'county', 'city', 'physiographic_feature',
+        'location_description', 'parent_igsn', 'igsn', 'aliases', 'material', 'classification', 'field_name', 'sub_object_type',
+        'geological_age', 'geological_unit', 'collection_method', 'purpose', 'latitude', 'longitude', 'elevation_m',
+        'strat_height_m', 'strat_height_note', 'lithology', 'interpreted_environment', 'epoch', 'collector_name',
+        'collector_address', 'collection_date', 'collection_date_precision', 'expedition', 'collection_year',
+        'current_archive', 'current_archive_contact', 'original_archive', 'original_archive_contact', 'related_url',
+        'release_date', 'comment',
+    }),
+}
+
+
+def input_error(schema, data):
+    required, allowed = INPUT_FIELDS[schema]
+    if not isinstance(data, dict) or not required <= data.keys() or data.keys() - allowed:
+        return True
+    uuid_fields = {'lab_id', 'fraction_id', 'sample_id', 'batch_id', 'spike_version_id',
+                   'parameter_set_id', 'parent_revision_id', 'revision_id', 'expected_current_id',
+                   'blob_id', 'bundle_id', 'project_id', 'id'}
+    for key, value in data.items():
+        if key in required and value is None and key != 'expected_current_id':
+            return True
+        if key in uuid_fields and value is not None:
+            try:
+                UUID(value)
+            except (ValueError, TypeError, AttributeError):
+                return True
+        if (key in {'sha256', 'content_key', 'canonical_hash', 'spike_content_hash'} and value is not None
+                and (not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value))):
+            return True
+    if schema == 'acquisitions':
+        if (data['element'] not in ('Pb', 'U') or data.get('role') not in (None, 'pb_ic', 'pb_ds')
+                or not isinstance(data['run_name'], str) or not 1 <= len(data['run_name']) <= 500
+                or data.get('state', 'usable') not in ('usable', 'aborted-or-empty', 'superseded')
+                or not isinstance(data.get('files', []), list) or len(data.get('files', [])) > 100):
+            return True
+        if (text_error(data, {'barrel': 100, 'position': 100, 'instrument': 200, 'note': 20000})
+                or data.get('role') and data['element'] != 'Pb'):
+            return True
+        if data.get('acquired_at'):
+            try:
+                if datetime.fromisoformat(data['acquired_at']).utcoffset() is None:
+                    return True
+            except (TypeError, ValueError):
+                return True
+        return any(input_error('file', item) for item in data.get('files', []))
+    if schema == 'file':
+        return (data['kind'] not in ('raw', 'xls', 'trip') or not isinstance(data['original_name'], str)
+                or not 1 <= len(data['original_name']) <= 500)
+    if schema == 'parameter-sets':
+        return text_error(data, {'schema_name': 200, 'schema_version': 100, 'canonical_json': 4_000_000},
+                          ('schema_name', 'schema_version', 'canonical_json'))
+    if schema == 'uploads':
+        return type(data['size_bytes']) is not int or not 0 <= data['size_bytes'] <= 2**63 - 1
+    if schema == '/v1/tims/spikes':
+        return input_error('spike-version', data['first_version'])
+    if schema == 'spike-version':
+        return not isinstance(data['composition'], dict) or data.get('status', 'current') not in ('current', 'superseded', 'withdrawn')
+    if schema == '/v1/fractions':
+        if data.get('name') is not None and (not isinstance(data['name'], str)
+                                            or not re.fullmatch(FRACTION_NAME, data['name'])):
+            return True
+        if data.get('leach_step') is not None and text_error(data, {'leach_step': 12}):
+            return True
+        ordinal = data.get('leach_step_ordinal')
+        if ordinal is not None and (type(ordinal) is not int or not -2**31 <= ordinal < 2**31):
+            return True
+        if data.get('status', 'picked') not in ('picked', 'transferred', 'abraded', 'lost', 'dissolved_in_ca'):
+            # A newly created fraction cannot yet have the required spike addition.
+            return True
+        if data.get('sample_weight_mg') is not None:
+            try:
+                weight = Decimal(str(data['sample_weight_mg']))
+                if (not weight.is_finite() or not 0 < weight <= 1000
+                        or weight.as_tuple().exponent < -6):
+                    return True
+            except (InvalidOperation, ValueError):
+                return True
+        return (data['mineral'] not in ('zircon', 'baddeleyite', 'titanite', 'rutile', 'apatite', 'monazite',
+                'xenotime', 'other', 'k_feldspar', 'plagioclase', 'galena')
+                or data.get('run_kind') not in (None, 'sample', 'lab_blank', 'tims_only', 'unknown', 'pb_composition')
+                or data.get('material') not in (None, 'leachate', 'residue', 'whole_grain', 'feldspar', 'galena', 'whole_rock', 'other')
+                or not isinstance(data.get('notes', ''), str)
+                or any(input_error('source', item) for item in data.get('sources', [])))
+    if schema == '/v1/samples':
+        return sample_model_error(data)
+    if schema == 'pb-composition-revisions':
+        return (text_error(data, {'method': 100, 'engine': 200, 'engine_version': 200, 'app_version': 200},
+                           ('method', 'engine', 'engine_version', 'app_version'))
+                or any(not isinstance(data.get(k, {}), dict) for k in ('reported', 'diagnostics', 'evidence', 'canonical_row'))
+                or not data['evidence'] or not data['canonical_row']
+                or not isinstance(data.get('warnings', []), list) or len(data.get('warnings', [])) > 1000
+                or data.get('citation') is not None and not isinstance(data['citation'], str))
+    if schema == 'pb-composition-current':
+        return text_error(data, {'idempotency_key': 200}, ('idempotency_key',))
+    return False
 
 
 class FakeServer:
@@ -75,7 +288,10 @@ class FakeServer:
             assert method == 'POST' and 'Authorization' not in headers
             assert headers['Content-Type'] == 'application/json'
             data = json.loads(body)
-            assert set(data) == {'code'} and isinstance(data['code'], str)
+            # accounts.api.ExchangeIn: code required; scope/device_name optional;
+            # unlike TIMS inputs, this schema ignores unknown fields.
+            if not isinstance(data, dict) or not isinstance(data.get('code'), str):
+                return self.error(422, 'validation_failed')
             if data['code'] not in self.sign_in_codes:
                 return self.error(401, 'unauthenticated', detail='Sign-in link expired; please try again')
             self.sign_in_codes.remove(data['code'])
@@ -87,10 +303,26 @@ class FakeServer:
             return Response(200, {}, {'id': self.author, 'username': username})
         if path == '/v1/auth/logout':
             return Response(200, {}, {})
+        data = json.loads(body) if body and headers.get('Content-Type') == 'application/json' else None
+        schema = path.removeprefix('/v1/tims/reduction/')
+        if schema.endswith('/pb-composition-current'):
+            schema = 'pb-composition-current'
+        if method == 'POST' and schema in INPUT_FIELDS and input_error(schema, data):
+            return self.error(422, 'validation_failed')
+        external_key = ('external', self.author, method, path, headers.get('Idempotency-Key'))
+        if method == 'POST' and external_key[-1] and external_key in self.idempotency:
+            old_body, response = self.idempotency[external_key]
+            return deepcopy(response) if body == old_body else self.error(409, 'idempotency_key_reused')
+        external = self.external_route(method, path, query, headers, body, data)
+        if external is not None:
+            if method == 'POST' and external_key[-1] and external.status < 300:
+                self.idempotency[external_key] = (body, deepcopy(external))
+            return external
         if path.startswith('/v1/tims/batches/') or path == '/v1/fractions':
             if path == '/v1/fractions':
                 rows = [f for f in self.fraction_contexts.values()
-                        if not query.get('sample') or f['sample']['id'] == query['sample']]
+                        if (query.get('include_retired') == 'true' or not f.get('retired_at'))
+                        and (not query.get('sample') or f['sample']['id'] == query['sample'])]
                 response = self.paged(rows, query)
             else:
                 batch = self.batch_contexts.get(path.split('/')[-1])
@@ -100,7 +332,6 @@ class FakeServer:
             etag = '"' + sha256(canonical_json({'payload': response.payload})) + '"'
             return Response(304, {'ETag': etag}, None) if headers.get('If-None-Match') == etag else Response(200, {**response.headers, 'ETag': etag}, response.payload)
         path = path.removeprefix('/v1/tims/reduction/')
-        data = json.loads(body) if body and headers.get('Content-Type') == 'application/json' else None
         readonly_post = method == 'POST' and path in ('suggest-links', 'ratio-revisions/details', 'date-revisions/details')
         key = (self.author, method, path, headers.get('Idempotency-Key'))
         if not readonly_post and key[-1] and key in self.idempotency:
@@ -118,19 +349,26 @@ class FakeServer:
             raise ConnectionFailed('Acquisition committed; reply lost')
         return response
 
-    def paged(self, items, query, *, wrapper=None):
-        items = sorted(items, key=lambda i: i.get('id') or i.get('fraction_id'))
+    def paged(self, items, query, *, wrapper=None, descending=False):
+        items = sorted(items, key=lambda i: i.get('id') or i.get('revision_id') or i.get('fraction_id'), reverse=descending)
         after = query.get('after', '')
-        items = [i for i in items if (i.get('id') or i.get('fraction_id')) > after]
+        if after:
+            items = [i for i in items if ((i.get('id') or i.get('revision_id') or i.get('fraction_id')) < after
+                                        if descending else (i.get('id') or i.get('revision_id') or i.get('fraction_id')) > after)]
         limit = min(int(query.get('limit', 500)), self.page_size)
         page = items[:limit]
-        headers = {'X-Next-Cursor': (page[-1].get('id') or page[-1]['fraction_id'])} if len(items) > limit else {}
+        headers = {'X-Next-Cursor': (page[-1].get('id') or page[-1].get('revision_id') or page[-1]['fraction_id'])} if len(items) > limit else {}
         return Response(200, headers, {**wrapper, 'candidates': page} if wrapper else page)
+
+    def external_route(self, method, path, query, headers, body, data):
+        return None
 
     def route(self, method, path, q, headers, body, data):
         if path == 'uploads' and method == 'POST':
             for b in self.blobs.values():
                 if b['sha256'] == data['sha256'] and b['lab_id'] == data['lab_id']:
+                    if b['size_bytes'] != data['size_bytes']:
+                        return self.error(422, 'sha256_mismatch')
                     return Response(200, {}, {'blob_id': b['id'], 'sha256': b['sha256'], 'size_bytes': b['size_bytes']})
             r = self.record({**data, 'received_bytes': 0, 'blob_id': None})
             self.uploads[r['id']] = {**r, 'bytes': b'', 'state': 'open'}
@@ -193,7 +431,10 @@ class FakeServer:
             return self.paged(b['members'], q) if len(parts) == 3 else Response(200, {}, b)
         if path == 'acquisitions' and method == 'POST':
             files = []
-            for f in data['files']:
+            for f in data.get('files', []):
+                if ((f['kind'] == 'raw' and (not f.get('bundle_id') or f.get('blob_id')))
+                        or (f['kind'] != 'raw' and (not f.get('blob_id') or f.get('bundle_id')))):
+                    return self.error(422, 'validation_failed')
                 refs = self.bundles if f['kind'] == 'raw' else self.blobs
                 ref = refs.get(f['bundle_id'] if f['kind'] == 'raw' else f['blob_id'])
                 if not ref or ref['lab_id'] != data['lab_id']:
@@ -210,6 +451,10 @@ class FakeServer:
                 for a in self.acquisitions.values():
                     if a['lab_id'] == data['lab_id'] and a.get('content_key') == content_key:
                         return Response(200, {}, a)
+            if data.get('fraction_id'):
+                fraction = self.fraction_contexts.get(data['fraction_id'])
+                if not fraction or fraction['lab_id'] != data['lab_id']:
+                    return self.error(404, 'not_found')
             a = self.record({'fraction_id': None, 'state': 'usable', 'note': '', **data,
                              'files': files, 'content_key': content_key, 'created_by': self.author})
             self.acquisitions[a['id']] = a
@@ -253,10 +498,14 @@ class FakeServer:
             response = self.paged(candidates, q, wrapper=wrapper)
             return Response(200, response.headers, {**response.payload, 'truncated': bool(response.headers.get('X-Next-Cursor'))})
         if path == 'parameter-sets' and method == 'POST':
-            parse_canonical(data['canonical_json'])
-            assert data['sha256'] == sha256(data['canonical_json'])
+            try:
+                parse_canonical(data['canonical_json'])
+            except (ValueError, TypeError):
+                return self.error(422, 'validation_failed')
+            if data['sha256'] != sha256(data['canonical_json']):
+                return self.error(422, 'sha256_mismatch')
             for p in self.parameters.values():
-                if p['sha256'] == data['sha256']:
+                if all(p[k] == data[k] for k in ('lab_id', 'schema_name', 'schema_version', 'sha256')):
                     return Response(200, {}, p)
             p = self.record(data)
             self.parameters[p['id']] = p
