@@ -36,5 +36,6 @@ python3.14 -m venv .venv
 ```
 
 See the [repository README](https://github.com/duserzym/filament#development) for
-build, test and install commands. This checkout does not declare a repository-wide licence; bundled third-party
+build, test and install commands. filament is released under the
+[MIT Licence](https://github.com/duserzym/filament/blob/main/LICENSE); bundled third-party
 components retain their own notices.

@@ -154,4 +154,4 @@ IDTIMS_UPbRPy v2c; [provenance and SHA-256](docs/icon-provenance.json) and the
 
 ## Licence
 
-This checkout does not declare a repository-wide licence. [Third-party notices](THIRD_PARTY_NOTICES) document bundled dependencies.
+filament is released under the [MIT Licence](LICENSE). [Third-party notices](THIRD_PARTY_NOTICES) document bundled dependencies, which keep their own licences (the Tripoli reference resources are Apache-2.0).
