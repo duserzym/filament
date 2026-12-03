@@ -146,6 +146,12 @@ def open_run(path: str | os.PathLike[str]) -> Run:
     raise UnsupportedFile(f"{path_obj.name}: {detected.reason}")
 
 
+def read_phoenix_pb_composition(path: str | os.PathLike[str]):
+    """Explicit Phoenix XLSX composition entry point; legacy dispatch is unchanged."""
+    from rawtims.readers.phoenix_xlsx import read_phoenix_xlsx
+    return read_phoenix_xlsx(path)
+
+
 def is_ignored(path: Path) -> bool:
     """Hidden files and folders, Office lock files (``~$…``) and editor/temporary files."""
     name = path.name
@@ -205,4 +211,4 @@ def open_paths(paths: Iterable[str | os.PathLike[str]]) -> tuple[list[Run], list
     return runs, skipped
 
 
-__all__ = ["Sniff", "UnsupportedFile", "is_ignored", "open_paths", "open_run", "sniff", "suggest_fraction_id"]
+__all__ = ["Sniff", "UnsupportedFile", "is_ignored", "open_paths", "open_run", "read_phoenix_pb_composition", "sniff", "suggest_fraction_id"]

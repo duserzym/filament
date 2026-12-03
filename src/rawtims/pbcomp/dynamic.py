@@ -1,0 +1,76 @@
+"""Dynamic Phoenix Pb ratios, preserving the 2025 reference operation order."""
+from __future__ import annotations
+from dataclasses import dataclass
+import numpy as np
+from rawtims.readers.phoenix_xlsx import PhoenixPbRun, INTENSITY_COLUMNS
+from ._common import INPUT_RATIOS, readonly
+
+
+@dataclass(frozen=True)
+class DynamicResult:
+    N1: int
+    N2: int
+    N3: int
+    mean_I208S1: float
+    means: np.ndarray
+    se_pct: np.ndarray
+    intensity_mask: np.ndarray
+    outlier_mask: np.ndarray
+
+    def to_dict(self):
+        return {"N1": self.N1, "N2": self.N2, "N3": self.N3, "mean_I208S1": self.mean_I208S1,
+                "means": dict(zip(INPUT_RATIOS, map(float, self.means))),
+                "se_pct": dict(zip(INPUT_RATIOS, map(float, self.se_pct))),
+                "intensity_mask": self.intensity_mask.tolist(), "outlier_mask": self.outlier_mask.tolist()}
+
+
+def _ratios(r):
+    r1, r2, r3, r4, r5, r6, r10, r11 = r
+    R86 = (r6*r10*r11)**(1/3)
+    R86bar = np.mean(R86)
+    UF1 = (r1*r2*R86bar)**0.5
+    UF2 = (r3*r4*R86bar)**0.5
+    R76 = (UF1*UF2)**0.5
+    UF4 = (r5*r6)/R86bar
+    return np.array([1/UF4, R76/UF4, R86/UF4, 1/R86, R76/R86, 1/R76])
+
+
+def reduce_dynamic(run: PhoenixPbRun, *, min_relative_intensity=0.2, outlier_sd=2.0) -> DynamicResult:
+    """Apply one strict two-ratio outlier pass and then recompute dynamic ratios.
+
+    A zero-width strict acceptance interval rejects every cycle; it is an
+    explicit insufficient-cycles error, including for perfectly constant data.
+    """
+    if not np.isfinite(min_relative_intensity) or min_relative_intensity < 0:
+        raise ValueError("min_relative_intensity must be finite and nonnegative")
+    if not np.isfinite(outlier_sd) or outlier_sd <= 0:
+        raise ValueError("outlier_sd must be finite and positive")
+    arrays = [np.asarray(run.intensities[name], dtype=np.float64) for name in INTENSITY_COLUMNS]
+    n = len(run.cycle_numbers)
+    if n < 2 or any(a.shape != (n,) or not np.all(np.isfinite(a)) for a in arrays):
+        raise ValueError("dynamic reduction needs at least two finite, aligned cycles")
+    I208S1, I207S1, I206S1, I204S1, I208S2, I207S2, I206S2, I208S3, I207S3, I206S3 = arrays
+    mask = I208S3 > min_relative_intensity*(np.mean(I208S3)+np.std(I208S3, ddof=1))
+    n2 = int(np.sum(mask))
+    if n2 < 2:
+        raise ValueError("intensity filter retained fewer than two cycles")
+    kept = [a[mask] for a in arrays]
+    I208S1, I207S1, I206S1, I204S1, I208S2, I207S2, I206S2, I208S3, I207S3, I206S3 = kept
+    with np.errstate(over="raise", invalid="raise", divide="raise"):
+        try:
+            r = np.array([I207S1/I206S1, I207S2/I208S2, I207S2/I206S2, I207S3/I208S3,
+                          I204S1/I206S1, I208S3/I206S3, I208S1/I206S1, I208S2/I206S2])
+            initial = _ratios(r)
+            mean, sd = np.mean(initial[:2], axis=1), np.std(initial[:2], axis=1, ddof=1)
+            outlier = np.all((initial[:2] > (mean-outlier_sd*sd)[:, None]) &
+                             (initial[:2] < (mean+outlier_sd*sd)[:, None]), axis=0)
+            n3 = int(np.sum(outlier))
+            if n3 < 2:
+                raise ValueError("strict outlier filter retained fewer than two cycles (possibly zero variance)")
+            final = _ratios(r[:, outlier])
+            means = np.mean(final, axis=1)
+            se = (np.std(final, axis=1, ddof=1)/np.sqrt(n3))/means*100
+        except FloatingPointError as error:
+            raise ValueError("dynamic ratio calculation is nonfinite") from error
+    return DynamicResult(n, n2, n3, float(np.mean(I208S1)), readonly(means), readonly(se),
+                         readonly(mask, bool), readonly(outlier, bool))

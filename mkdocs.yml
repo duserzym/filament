@@ -63,5 +63,6 @@ nav:
       - Mass fractionation: fractionation.md
       - Spike and blank: spike-blank.md
       - Age-engine hand-off: hand-off.md
+      - Pb double-spike composition: pb-composition.md
   - Explore:
       - Dead time in depth: dead-time.md
