@@ -34,8 +34,18 @@ def test_every_distinct_project_has_parity_or_a_documented_exception(audit):
 def test_all_pasted_ratios_match_the_correct_acquisition(audit):
     if not audit.sheet_count:
         pytest.skip('BSU reduction spreadsheets are not available')
-    assert audit.sheet_count == 126  # 14 fractions × (6 Pb + 3 U)
+    assert audit.sheet_count == 144  # 16 fractions × (6 Pb + 3 U)
     assert sum(p.sheet_matches for p in audit.projects) == 126
+    # KD44 z2 and z4 (18 sheet rows, added 2026-12) are in the reduction
+    # spreadsheets but their Tripoli projects are not in the acquisition folder
+    # yet. Only these may be unmatched, and only while no project exists for them.
+    keys = lambda p: (p.project.settings['sampleName'], p.project.settings['fractionName'],
+                      p.project.settings['ratioType'])
+    matched = {keys(p) for p in audit.projects if p.sheet_matches}
+    present = {keys(p) for p in audit.projects}
+    unmatched = set(audit.sheet_requirements) - matched
+    assert unmatched == {('KD44', f, t) for f in ('z2', 'z4') for t in ('Pb', 'U')}
+    assert not unmatched & present
     # Exceptions must be justified by a different acquisition which actually
     # matches those sheet rows, not merely by a filename or broad tolerance.
     for fraction in ('z4', 'z7'):
