@@ -1,9 +1,73 @@
-# filament (working name)
+<p align="center"><img src="src/rawtims_gui/assets/filament.svg" width="112" alt=""></p>
+<h1 align="center">filament</h1>
+<p align="center">Review raw ID-TIMS cycles and carry checked isotope ratios into reduction</p>
+<p align="center">
+  <a href="https://github.com/duserzym/filament/releases/latest">Download</a> ·
+  <a href="https://duserzym.github.io/filament/">Manual</a> ·
+  <a href="https://github.com/duserzym/upblab">UPb Lab</a> ·
+  <a href="https://github.com/duserzym/grainatlas">GrainAtlas</a> ·
+  <a href="https://github.com/duserzym/UPbRPy">UPbRPy</a>
+</p>
 
-Raw ID-TIMS data review for the UPb Lab suite: ingest IsotopX IsoprobeT output, review and filter cycles, hand reduced ratios to the ID-TIMS reduction app. Local repository only; the name is a working name until Yiming confirms it.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/site/images/review-1440x900-dark.webp">
+  <img src="docs/site/images/review-1440x900-light.webp" width="100%" alt="Synthetic Pb run with ratio plots and cycle statistics">
+</picture>
 
-Read the [user guide](docs/user-guide.md) for the review workflow and KD33 dead-time walkthrough,
-and the [Tripoli feature gaps](docs/tripoli-gap.md) for current limits.
+filament reviews raw IsotopX ID-TIMS acquisitions before age reduction. Inspect
+signals and ratios, reject cycles with an explicit history, check corrections,
+and hand full-precision ratios and correlations to
+[ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/). Sessions stay local;
+optional upbdb publication shares versioned results with the lab.
+
+The [manual](https://duserzym.github.io/filament/) documents **0.6.0 (unreleased)**,
+including Pb composition mode. The latest tagged release is **0.5.0**.
+Screenshots use the bundled synthetic ET2535 Pb acquisition.
+
+## Features
+
+### Review cycles and block statistics
+
+Plot ratio or intensity time series beside block means and errors. Switch to the
+table for individual values, include or exclude cycles, and undo edits.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/site/images/table-1440x900-dark.webp">
+  <img src="docs/site/images/table-1440x900-light.webp" width="100%" alt="Synthetic cycle values in the table view">
+</picture>
+
+### Preview rejection before applying it
+
+Inspect the effect of repeated Chauvenet or sigma rules and choose per-ratio
+masks or their union. Saved sessions preserve masks and reduction parameters.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/site/images/rules-1440x900-dark.webp">
+  <img src="docs/site/images/rules-1440x900-light.webp" width="100%" alt="Rule controls beside synthetic ratio plots">
+</picture>
+
+### Export ratios and measure Pb composition
+
+Export cycle-filtered ratios through `idtims-fractions/1`, review tables and
+clipboard text. In 0.6.0, **Mode → Pb composition** pairs unspiked and
+207Pb–204Pb double-spiked Phoenix runs, reviews masks and uncertainty schemes,
+and exports compositions or publishes pinned revisions to upbdb. Read the
+[composition walkthrough](https://duserzym.github.io/filament/pb-composition.html).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/site/images/export-1440x900-dark.webp">
+  <img src="docs/site/images/export-1440x900-light.webp" width="100%" alt="Export inspector for an invented Pb acquisition">
+</picture>
+
+## Install
+
+Download the macOS Apple silicon ZIP from the
+[latest release](https://github.com/duserzym/filament/releases/latest), unpack it
+and move filament to Applications. The latest tagged archive is
+[filament 0.5.0](https://github.com/duserzym/filament/releases/download/v0.5.0/filament-0.5.0-darwin-arm64.zip).
+If macOS blocks first launch, use **System Settings → Privacy & Security → Open Anyway**.
+The update button checks releases; the version chip opens update settings.
+A source checkout is required to try unreleased 0.6.0 features.
 
 ## Development
 
@@ -87,3 +151,7 @@ existing development dependencies; they do not install packages. The SVG, seven 
 (including refined 16/32 px artwork) and macOS ICNS are copied unchanged from
 IDTIMS_UPbRPy v2c; [provenance and SHA-256](docs/icon-provenance.json) and the
 [small-size comparison](docs/icon-small-sizes.png) record the selection.
+
+## Licence
+
+This checkout does not declare a repository-wide licence. [Third-party notices](THIRD_PARTY_NOTICES) document bundled dependencies.

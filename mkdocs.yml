@@ -1,12 +1,17 @@
 site_name: filament
-site_description: From ion pulses to isotope ratios and zircon dates
-copyright: Numerical walkthrough · example zircon fraction (z1)
+site_description: Raw ID-TIMS review, Pb composition and a numerical calculation walkthrough
+site_url: https://duserzym.github.io/filament/
+repo_url: https://github.com/duserzym/filament
+repo_name: duserzym/filament
+copyright: filament 0.6.0 development · latest tagged release 0.5.0
 docs_dir: docs/site
 site_dir: build/site
 use_directory_urls: false
 theme:
   name: material
   font: false
+  logo: images/filament.svg
+  favicon: images/filament.svg
   palette:
     - scheme: default
       primary: teal
@@ -49,8 +54,11 @@ extra_javascript:
   - javascripts/z1-data.js
   - javascripts/deadtime.js
 nav:
+  - Home: index.md
+  - Install and update: install.md
+  - Use the app: app.md
   - Walkthrough:
-      - Overview: index.md
+      - Overview: walkthrough.md
       - Inside a raw file: inside-raw.md
       - Daly dead time: daly-scans.md
       - Scans to cycles: scans-to-cycles.md
