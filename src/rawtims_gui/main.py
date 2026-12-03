@@ -112,7 +112,7 @@ THEME_KEY = "theme_mode"
 FIT_ALL_KEY = "plots/fit_all_points"
 THEME_MODES = ("light", "dark", "system")
 DEFAULT_INTENSITIES = 6
-RUN_FILTER = (f"Run files and sessions (*.xls *.XLS *.TIMSDP *.timsdp *.trip *{branding.SESSION_EXTENSION});;"
+RUN_FILTER = (f"Run files and sessions (*.xls *.XLS *.xlsx *.XLSX *.TIMSDP *.timsdp *.trip *{branding.SESSION_EXTENSION});;"
               f"Sessions (*{branding.SESSION_EXTENSION});;All files (*)")
 SESSION_FILTER = f"Sessions (*{branding.SESSION_EXTENSION})"
 RECENT_KEY = "sessions/recent"
@@ -308,7 +308,21 @@ class MainWindow(QtWidgets.QMainWindow):
             from rawtims_gui.review_layouts import ReviewShell
             self.review_shell = ReviewShell(self, rail, centre, inspector)
             layout.addWidget(self.review_shell)
+        self.pb_composition = None
+        self.mode_stack = None
         self.setCentralWidget(central)
+        self.reduction_mode = 'idtims'
+        mode_menu = self.menuBar().addMenu('Mode')
+        self.reduction_mode_group = QtGui.QActionGroup(self)
+        self.reduction_mode_actions = {}
+        for key, text in (('idtims', 'ID-TIMS'), ('pb_composition', 'Pb composition')):
+            action = mode_menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(key == 'idtims')
+            action.setData(key)
+            self.reduction_mode_group.addAction(action)
+            self.reduction_mode_actions[key] = action
+        self.reduction_mode_group.triggered.connect(self._reduction_mode_triggered)
         self._build_status_bar()
         self.reduction_controller = ReductionController(self)
         from rawtims_gui.walkthrough import Walkthrough
@@ -326,6 +340,80 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
 
     # ----------------------------------------------------------- actions
+    def _reduction_mode_triggered(self, action):
+        self.set_reduction_mode(action.data())
+
+    def set_reduction_mode(self, mode, *, restoring=False):
+        previous_mode = self.reduction_mode
+        if mode == 'pb_composition':
+            self._ensure_pb_composition()
+        self.reduction_mode = mode
+        if self.mode_stack is not None:
+            self.mode_stack.setCurrentIndex(1 if mode == 'pb_composition' else 0)
+        self.reduction_mode_actions[mode].setChecked(True)
+        if not restoring:
+            self.workspace.presentation['reduction_mode'] = mode
+            self._pb_composition_changed()
+        if mode == 'pb_composition':
+            self.undo_action.setEnabled(True)
+            self.redo_action.setEnabled(True)
+        else:
+            self._sync_controls()
+        if mode != previous_mode:
+            self.statusBar().clearMessage()
+            if mode == 'idtims' and not self.workspace.analyses():
+                self.statusBar().showMessage('No runs open')
+        self._update_mode_status()
+
+    def _ensure_pb_composition(self):
+        if self.pb_composition is None:
+            from rawtims_gui.pb_composition import PbCompositionWidget
+            self.pb_composition = PbCompositionWidget(self)
+            central = self.takeCentralWidget()
+            self.mode_stack = QtWidgets.QStackedWidget()
+            self.mode_stack.addWidget(central)
+            self.mode_stack.addWidget(self.pb_composition)
+            self.setCentralWidget(self.mode_stack)
+            self.pb_composition.changed.connect(self._pb_composition_changed)
+            self.pb_composition.state_changed.connect(self._update_mode_status)
+
+    def _pb_composition_changed(self):
+        if self.pb_composition is not None:
+            self.workspace.presentation['pb_composition'] = self.pb_composition.session.to_dict()
+        self._session_changed()
+        self._update_titles()
+
+    @staticmethod
+    def _read_import_modes(paths):
+        from rawtims.readers import _walk, is_ignored
+        candidates = []
+        for path in map(Path, paths):
+            if path.is_dir() and path.suffix.lower() != '.raw':
+                candidates.extend(_walk(path))
+            else:
+                candidates.append(path)
+        composition, other = [], []
+        for path in candidates:
+            if is_ignored(path):
+                continue
+            (composition if path.suffix.lower() == '.xlsx' else other).append(path)
+        if not composition:
+            return read_paths(other), None, []
+        from rawtims.pbcomp.session import CompositionSession
+        imported = CompositionSession()
+        problems = imported.add_paths(composition)
+        return read_paths(other), imported, problems
+
+    def _mode_import_finished(self, payload):
+        legacy, composition, problems = payload
+        if legacy[0] or legacy[1]:
+            self._import_finished(legacy)
+        if composition is not None and composition.runs:
+            self.set_reduction_mode('pb_composition')
+            self.pb_composition.install_runs(composition, problems)
+        elif problems:
+            self._show_skipped(problems)
+
     def _build_update_controls(self) -> None:
         from rawtims_gui.labupdate.qt import CheckUpdatesButton, Updater
         from rawtims_gui.update_config import update_config
@@ -859,9 +947,28 @@ class MainWindow(QtWidgets.QMainWindow):
             status.addPermanentWidget(self.run_label)
             status.addPermanentWidget(self.cycles_label)
             status.addPermanentWidget(self.history_label)
+        self.pb_status_label = QtWidgets.QLabel()
+        self.pb_status_label.setContentsMargins(10, 0, 4, 0)
+        self.pb_status_label.hide()
+        status.addPermanentWidget(self.pb_status_label, 1)
         status.addPermanentWidget(self.skipped_button)
         status.addPermanentWidget(self.version_label)
         status.showMessage("No runs open")
+
+    def _update_mode_status(self) -> None:
+        composition = self.reduction_mode == 'pb_composition'
+        self.pb_status_label.setVisible(composition)
+        if self.layout_name == 'wall':
+            self.review_shell.state.setVisible(not composition)
+        else:
+            for label in (self.run_label, self.cycles_label, self.history_label):
+                label.setVisible(not composition)
+        if composition:
+            session = self.pb_composition.session
+            runs, pairs = len(session.runs), len(session.pairs)
+            confirmed = sum(pair.confirmed for pair in session.pairs)
+            self.pb_status_label.setText(f'{runs} run{"s" if runs != 1 else ""} · '
+                                         f'{pairs} pair{"s" if pairs != 1 else ""} ({confirmed} confirmed)')
 
     # ------------------------------------------------------------ import
     def choose_files(self) -> None:
@@ -896,11 +1003,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.open_session(sessions[0], synchronous=synchronous, then_open=others, extra_problems=extra)
             return
         if synchronous:
-            self._import_finished(read_paths(paths))
+            self._mode_import_finished(self._read_import_modes(paths))
             return
         self.statusBar().showMessage(f"Reading {len(paths)} item{'s' if len(paths) != 1 else ''}…")
-        worker = FunctionWorker(lambda: read_paths(paths))
-        worker.signals.succeeded.connect(self._import_finished)
+        worker = FunctionWorker(lambda: self._read_import_modes(paths))
+        worker.signals.succeeded.connect(self._mode_import_finished)
         worker.signals.failed.connect(lambda message, _trace: self.statusBar().showMessage(f"Could not open the files: {message}"))
         worker.signals.finished.connect(lambda w=worker: self._workers.discard(w))
         self._workers.add(worker)
@@ -908,8 +1015,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _import_finished(self, payload) -> None:
         analyses, skipped = payload
-        from rawtims.readers.processed import FORMATS
         from rawtims.readers.idtims_template import FORMAT as TEMPLATE
+        from rawtims.readers.processed import FORMATS
         from rawtims_gui.processed_review import ProcessedReviewDialog
         independent = [a for a in analyses if a.run.element is None and a.run.raw.format in (*FORMATS, TEMPLATE)]
         result = self.workspace.add([a for a in analyses if a not in independent], skipped)
@@ -1207,6 +1314,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_titles(self) -> None:
         modified = self._session_changed()
+        self._update_mode_status()
         analysis = self.analysis
         base = self._window_title(modified)
         if analysis is None or self.current is None:
@@ -1494,6 +1602,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._after_edit()
 
     def undo(self) -> None:
+        if self.reduction_mode == 'pb_composition':
+            self.pb_composition.undo_mask()
+            return
         analysis = self.analysis
         if analysis is not None:
             old_mapping = self.mapping
@@ -1505,6 +1616,9 @@ class MainWindow(QtWidgets.QMainWindow):
                     self._after_edit()
 
     def redo(self) -> None:
+        if self.reduction_mode == 'pb_composition':
+            self.pb_composition.undo_mask(True)
+            return
         analysis = self.analysis
         if analysis is not None:
             old_mapping = self.mapping
@@ -1936,6 +2050,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def _install_workspace(self, workspace: Workspace, path: Path | None, fingerprint: str | None) -> None:
         """Replace what is open (new or loaded session) and show its first run."""
         self.workspace = workspace
+        composition = workspace.presentation.get('pb_composition')
+        if composition is not None or self.pb_composition is not None:
+            self._ensure_pb_composition()
+            self.pb_composition.restore(composition)
+        self.set_reduction_mode(workspace.presentation.get('reduction_mode', 'idtims'), restoring=True)
         self.current = None
         self.preview = None
         self.selection = set()
@@ -2206,6 +2325,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.refresh_theme()
 
     def refresh_theme(self) -> None:
+        if self.pb_composition is not None:
+            self.pb_composition.review_run()
+            self.pb_composition.plot_ellipses()
         from rawtims_gui.resources import EducationalSession
         for dialog in self.findChildren(EducationalSession):
             dialog.refresh()

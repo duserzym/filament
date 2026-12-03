@@ -239,7 +239,9 @@ def test_combine_identical_half_covariance_and_inflation():
     ordinary = combine([result, second], inflate=False)
     inflated = combine([result, second])
     assert inflated.inflated and inflated.MSWD > 1
-    assert_allclose(inflated.covariance, ordinary.covariance*inflated.MSWD)
+    assert inflated.overdispersion_rel > 0
+    assert np.all(np.diag(inflated.covariance) > np.diag(ordinary.covariance))
+    assert not np.allclose(inflated.covariance, ordinary.covariance*inflated.MSWD)
     assert combine([result]).MSWD is None
     with pytest.raises(ValueError, match="empty"):
         combine([])

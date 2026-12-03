@@ -15,7 +15,42 @@ This implementation follows the supplied 2025 reference reduction, including
 its explicitly retained numerical quirks. Synthetic tests verify the equations;
 comparison with private MATLAB runs is a separate supervisor check.
 
-## Read and reduce a pair
+## GUI walkthrough
+
+1. Choose **Mode → Pb composition**, or open a folder of Phoenix **208Pb Dyn**
+   Excel runs to enter the mode automatically. Dragging runs onto the window also
+   works. Review the inferred IC and DS roles in **Import & pairs**.
+2. In **Settings**, load a local spike registry TOML, or fetch your lab's 74 spike
+   versions from upbdb. The lab's current version is selected when identified.
+   Hamelin linear 2025, corrected epsilon mass, intensity 0.2 and 2 SD are the
+   defaults. Both uncertainty schemes remain in the full result.
+3. Review proposed pairs based on shared sample and step names. Reassign either
+   run with its dropdown and confirm each pair. Ambiguous and unpaired runs stay
+   visible. The pair row shows p, lambda and any engine error or p warning.
+4. In **Review**, choose a run and click cycles in either ratio plot to include or
+   exclude them. Shading distinguishes the intensity filter and automatic outlier
+   rejection. Mask edits recompute results and have undo/redo history.
+5. **Results & export** shows the Table 1 composition columns and two-sigma
+   ellipses. Expand the run tables for Tables S1 and S2. Select rows for a
+   multivariate weighted mean with fitted relative overdispersion; this display
+   does not replace any individual result. Export confirmed pairs to a three-sheet
+   Excel workbook or full-precision JSON. Display retains four significant
+   uncertainty figures, and exported numeric cells retain the original precision.
+6. Choose **Publish to upbdb**, search for the target sample, and choose a Pb
+   composition fraction. Creating a new fraction asks you to confirm its sample,
+   mineral, material and leach step. **Preview publication** pins both originals,
+   masks, parameters, spike version and expected current. Review the preview,
+   then **Publish and make current**. A failed step offers a saved retry; a
+   current conflict offers a reload and requires a new preview. The publication
+   dialog also lists unfinished saved publications after restarting.
+
+Use **File → Save** and **Open Session** for the mode, pairs, settings and mask
+history. Saved intensity arrays permit offline review even after originals move.
+Publication verifies the original workbooks and requires a database spike version
+and its content hash. Once previewed, a saved retry uses its verified local copy
+of both originals.
+
+## Headless reduction
 
 ```sh
 env -u PYTHONPATH .venv/bin/python scripts/pbcomp_reduce.py \
@@ -253,8 +288,14 @@ x=V\sum W_ix_i,\quad
 MSWD=\chi^2/[3(n-1)].
 \]
 
-By default \(V\) is multiplied by MSWD when MSWD exceeds one. Set
-`inflate=False` to retain the internal covariance. A single result has
+By default the combination fits a single relative overdispersion \(\omega\) by
+Gaussian maximum likelihood with
+\(\Sigma_i + \omega^2\operatorname{diag}(\mu)^2\). For each trial dispersion,
+the generalised weighted mean is iterated until stable; a bounded one-dimensional
+search chooses the dispersion, including the exact zero boundary. The returned
+covariance is the inverse summed precision at that optimum. MSWD remains the
+fixed-effects value above, and `overdispersion_rel` reports \(\omega\). Set
+`inflate=False` to retain the fixed-effects mean and internal covariance. A single result has
 undefined MSWD (`null` in JSON); empty sets and non-positive-definite
 combination covariances are refused. Input spike calibration errors are
 included in every pair covariance. Combining results treats their errors as

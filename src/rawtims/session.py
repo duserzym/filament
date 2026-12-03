@@ -540,6 +540,14 @@ def load_session(path: str | os.PathLike[str]) -> tuple[SessionState, list[Sessi
         if not isinstance(document["presentation"], dict):
             raise SessionError(f"{path.name}: presentation must be an object")
         state.presentation = document["presentation"]
+        if 'pb_composition' in state.presentation:
+            from rawtims.pbcomp.session import CompositionSession
+            try:
+                CompositionSession.from_dict(state.presentation['pb_composition'])
+            except (ValueError, TypeError, KeyError, IndexError) as error:
+                raise SessionError(f'{path.name}: invalid Pb composition session: {error}') from error
+        if state.presentation.get('reduction_mode', 'idtims') not in ('idtims', 'pb_composition'):
+            raise SessionError(f'{path.name}: invalid reduction mode')
         for name in ("notes", "recipes"):
             group = state.presentation.get(name, {})
             if not isinstance(group, dict) or not all(isinstance(key, str) for key in group):

@@ -42,6 +42,32 @@ Preview refreshes the fraction's database link using the same snapshot and contr
 
 An unchanged publication reuses the current or latest ratio revision. The comparison checks the full-precision row, parameter content, session/masks/history and selected evidence. Reopening the same verified evidence creates fresh local run IDs and cache paths; those, refreshed lookup/confirmation times and parent-pointer bookkeeping do not count as scientific edits. On a match, filament retains the existing row hash, parameter set, exact session blob, evidence and original database-read timestamp. It creates no new revision or uploads. Mask, undo/redo history, mapping, parameter, chemistry or evidence changes still produce a new draft. The headless result includes `unchanged:true`, the existing revision and an explanatory message. The GUI disables **Publish draft** with **Nothing changed — already published**. If the matching revision is a draft, **Make existing revision current** remains available and uses the expected-current check; an already current match needs no pointer write.
 
+## Pb composition publication
+
+In **Mode → Pb composition**, confirm an IC / DS pair, select a versioned 74
+spike, then choose **Results & export → Publish to upbdb**. Search sample names
+and choose a fraction with `run_kind = pb_composition`. The creation dialog
+asks for a fraction name, mineral, material and leach step, then requires explicit
+confirmation; `L3` supplies ordinal 3. Enter the target lab UUID.
+
+**Preview publication** verifies the originals against the saved arrays and
+SHA-256 identities, stages local copies and pins the reduction, both uncertainty
+covariances, summaries, masks/history, spike version/hash and expected current.
+**Publish and make current** uses the existing authenticated transport, resumable
+uploads, acquisition content keys and account-scoped journal. Acquisitions have
+element Pb and roles `pb_ic` / `pb_ds`. A `pbcomp` version 1 parameter set and an
+immutable Pb composition revision precede the expected-current update. All
+canonical hashes use the ratio-revision canonical JSON encoder.
+
+A failure names the step and retains attachments and any saved draft. Retry
+reuses pinned bytes and request keys, even if originals move or the local review
+changes. Unfinished saved publications are listed in the dialog after restart.
+A 409 shows the returned current-change details and offers **Reload changed
+current**; review and preview again before publishing. It never silently changes
+an intent's expected-current pointer. Offline reduction and export use saved
+sessions or local spike registries; publication requires a database spike UUID
+and content hash. No live server is contacted by the synthetic tests.
+
 ## Offline and retries
 
 A verified local evidence cache and SQLite operation journal are scoped by server and account. Offline attachment snapshots confirmed evidence locally, so originals may subsequently be moved. Database context must be fetched before offline preview; cached context retains its original read time. Revision intents pin author, database context, evidence, parameters, masks, parent and expected-current at preview time before sending. Sending an outbox does not refresh or replace those pinned inputs. Choose **Database → Send outbox** after reconnecting. Publication retries reuse exact content; upload and acquisition allocation retries retain their request keys and returned IDs. Current conflicts require review and are not automatically replayed against a newer pointer. Do not delete the app's database cache while it holds unsent work. Evidence/run views are retained locally; this release does not evict them automatically.

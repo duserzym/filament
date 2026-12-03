@@ -35,8 +35,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from rawtims import stats as _stats
 from rawtims.analysis import Analysis
 from rawtims.mapping import ElementMapping, MappedRatio, ratio_stats
-from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.diagnostic_data import DisplayOptions, reciprocal
+from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.studio.theme import ThemeSpec, active_theme, theme_color
 from rawtims_gui.studio.widgets import RoundedPlotWidget
 
@@ -51,6 +51,21 @@ SELECT_MODIFIERS = QtCore.Qt.KeyboardModifier.ControlModifier | QtCore.Qt.Keyboa
 
 def preview_color(theme: ThemeSpec | None = None) -> str:
     return plot_palette(theme).preview
+
+
+def style_plot_axes(widget, theme: ThemeSpec | None = None, *, text_color=None) -> None:
+    """Share review-plot fonts and pens, including the axis title colour."""
+    palette = plot_palette(theme)
+    font = QtGui.QFont(widget.font())
+    font.setPointSizeF(8.5)
+    for name in ('left', 'bottom'):
+        axis = widget.getPlotItem().getAxis(name)
+        axis.setPen(pg.mkPen(palette.axisLine))
+        axis.setTextPen(pg.mkPen(text_color or palette.axisText))
+        axis.setTickFont(font)
+        axis.setLabel(text=axis.labelText, units=axis.labelUnits, unitPrefix=axis.labelUnitPrefix,
+                      unitPower=axis.unitPower, siPrefixEnableRanges=axis.getSIPrefixEnableRanges(),
+                      **{**axis.labelStyle, 'color': text_color or palette.axisText})
 
 
 def direct_mapping(mapping: ElementMapping | None, key: str) -> MappedRatio | None:
@@ -269,13 +284,7 @@ class CyclePlot(RoundedPlotWidget):
         self.view_box.rbScaleBox.setPen(pg.mkPen(plot.selection))
         self.hover_guide.setPen(pg.mkPen(theme_color(plot.hoverGuide), width=1))
         item = self.getPlotItem()
-        font = QtGui.QFont(self.font())
-        font.setPointSizeF(8.5)
-        for name in ("left", "bottom"):
-            axis = item.getAxis(name)
-            axis.setPen(pg.mkPen(plot.axisLine))
-            axis.setTextPen(pg.mkPen(plot.axisText))
-            axis.setTickFont(font)
+        style_plot_axes(self, theme)
         item.showGrid(x=False, y=True, alpha=0.25)
         self.ring.setPen(pg.mkPen(plot.selection, width=2))
         self.ring.setBrush(pg.mkBrush(None))
