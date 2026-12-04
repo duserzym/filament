@@ -1,6 +1,5 @@
-"""Invented portable sessions, mask review, precision, exports and ML means."""
+"""Invented portable sessions, mask review, precision, exports and legacy metadata."""
 import json
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,7 +7,6 @@ from numpy.testing import assert_allclose
 from openpyxl import load_workbook
 from pbcomp_synthetic import forward, spike_dict, workbook
 
-from rawtims.pbcomp.combine import combine
 from rawtims.pbcomp.export import export_composition
 from rawtims.pbcomp.session import CompositionSession, composition_text, name_key
 
@@ -161,12 +159,19 @@ def test_exports_run_tables_exact_offline_package_and_atomic_failure(tmp_path):
 
 def test_legacy_compositions_are_ignored_and_filters_preserved(tmp_path):
     session = session_pair(tmp_path)
+    run = session.runs[session.pairs[0].ic]
+    run.toggle(8, True)
+    run.toggle(9, True)
+    run.undo_edit()
     saved = session.to_dict()
     saved.update(version=1, results=[{'ratios': 'untrusted legacy cached result'}])
     saved['settings'].update(scheme='rudge_exponential', legacy_epsilon_mass=True)
     restored = CompositionSession.from_dict(saved)
     assert restored.migration_note.startswith('Stored compositions ignored')
     assert restored.settings == saved['settings'] and restored.pairs[0].confirmed
+    assert restored.to_dict() == {key: (2 if key == 'version' else value)
+                                  for key, value in saved.items() if key != 'results'}
+    assert restored.spike.id == 'TEST-DS74' and restored.spike.version == 'test-1'
     assert restored.result(restored.pairs[0]).to_dict().keys() == {'ic', 'ds', 'parameters', 'engine_version'}
     assert 'scheme' not in restored.result(restored.pairs[0]).parameters
 
@@ -230,8 +235,8 @@ def test_runtime_measurement_paths_do_not_import_legacy_maths():
     import subprocess
     import sys
     check = subprocess.run([sys.executable, '-c',
-        ("import sys; import rawtims.pbcomp.session, rawtims.pbcomp.export, rawtims.upbdb_pbcomp, rawtims_gui.pb_composition; "
-        "assert not any('rawtims.pbcomp.' + name in sys.modules for name in ('inversion','combine','legacy','result','uncertainty'))")],
+        ("import sys, importlib.util; import rawtims.pbcomp.session, rawtims.pbcomp.export, rawtims.upbdb_pbcomp, rawtims_gui.pb_composition; "
+        "assert all(importlib.util.find_spec('rawtims.pbcomp.' + name) is None for name in ('inversion','combine','legacy','result','uncertainty'))")],
         check=False, capture_output=True, text=True, timeout=30)
     assert check.returncode == 0, check.stderr
 
@@ -243,21 +248,3 @@ def test_excel_labels_remain_text(tmp_path):
     assert book['Table S1 IC']['A2'].value == '=1+1'
     assert book['Table S1 IC']['A2'].data_type == 's'
     book.close()
-
-
-def test_relative_ml_overdispersion_analytic_symmetric_case():
-    mu = np.array([18., 15., 38.])
-    s, delta = .001, .01
-    cov = np.diag((mu*s)**2)
-    rows = [SimpleNamespace(ratios=mu*(1+offset), covariance=cov) for offset in (-delta, delta)]
-    mean = combine(rows)
-    expected = np.sqrt(delta**2 - s**2)
-    assert_allclose(mean.value, mu, rtol=1e-12)
-    assert_allclose(mean.overdispersion_rel, expected, rtol=3e-7)
-    assert_allclose(mean.covariance, np.diag((mu*delta)**2)/2, rtol=3e-7)
-    assert mean.MSWD == pytest.approx(200.)
-    assert mean.to_dict()['overdispersion_rel'] == mean.overdispersion_rel
-    single = combine(rows[:1])
-    assert single.overdispersion_rel == 0 and single.MSWD is None
-    np.testing.assert_array_equal(single.covariance, cov)
-    np.testing.assert_array_equal(single.value, rows[0].ratios)

@@ -1,10 +1,15 @@
 """Invented Pb composition inputs; workbooks are generated only in tmp_path."""
 from __future__ import annotations
+
 from pathlib import Path
+
 import numpy as np
 from openpyxl import Workbook
-from rawtims.pbcomp.inversion import P
+
 from rawtims.readers.phoenix_xlsx import INTENSITY_COLUMNS
+
+# Frozen synthetic forward-model masses; independent of the ID-TIMS inversion engine.
+P = np.log(np.array([205.97444, 206.975872, 207.976627])/203.97302)
 
 SPIKE_VALUES = (.0300, .9000, .0500, .6000, 18.000, .0333333333)
 SPIKE_ERRORS = (.002, .0003, .002, .0006, .002, .002)
