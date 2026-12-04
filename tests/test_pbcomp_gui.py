@@ -4,7 +4,6 @@ import time
 
 import pytest
 from numpy.testing import assert_allclose
-from pbcomp_synthetic import spike_toml
 from PySide6 import QtCore, QtWidgets
 from test_pbcomp_workflow import session_pair
 
@@ -24,7 +23,8 @@ def window(qt_settings_folder):
     w.unsaved_prompt = lambda _: 'discard'
     yield w
     # Let any pending computations finish before deleting their signal receivers.
-    w.pb_composition._timer.stop()
+    if w.pb_composition is not None:
+        w.pb_composition._timer.stop()
     QtCore.QThreadPool.globalInstance().waitForDone(10000)
     app.processEvents()
     w.close()
@@ -34,12 +34,11 @@ def window(qt_settings_folder):
 
 @pytest.mark.parametrize('size', [(1280, 800), (1440, 900)])
 @pytest.mark.parametrize('theme', ['light', 'dark'])
-def test_mode_geometry_review_tables_and_ellipses(window, tmp_path, size, theme):
+def test_mode_geometry_review_and_measured_run_tables(window, tmp_path, size, theme):
     session = session_pair(tmp_path)
     window.open_paths([r.path for r in session.runs.values()], synchronous=True)
     assert window.reduction_mode == 'pb_composition'
     panel = window.pb_composition
-    panel.load_registry(spike_toml(tmp_path/'invented.toml'))
     panel.session.pairs[0].confirmed = True
     panel.edit()
     panel.recompute(synchronous=True)
@@ -50,15 +49,16 @@ def test_mode_geometry_review_tables_and_ellipses(window, tmp_path, size, theme)
     assert window.width() == size[0] and window.height() == size[1]
     assert panel.pair_table.rowCount() == 1
     assert panel.pair_table.cellWidget(0, 3).isChecked()
-    assert panel.pair_table.item(0, 6).text() == 'Confirmed'
-    assert panel.result_table.rowCount() == 1
-    assert panel.result_table.horizontalHeaderItem(2).text() == '± 2σ'
-    assert len(panel.ellipse_plots[0].listDataItems()) == 2
+    assert panel.pair_table.item(0, 4).text() == 'Confirmed'
+    assert [widget.rowCount() for widget in panel.summary_tables] == [1, 1]
+    assert panel.summary_tables[0].horizontalHeaderItem(6).text() == '%SE (1σ)'
+    assert not hasattr(panel, 'ellipse_plots')
+    assert not hasattr(panel, 'result_table')
     assert panel.counts.text().startswith('N1 40')
-    assert [panel.tabs.tabText(i) for i in (0, 2)] == ['Import and pairs', 'Results and export']
+    assert [panel.tabs.tabText(i) for i in (0, 2)] == ['Import and pairs', 'Run means and export']
     assert window.pb_status_label.text() == '2 runs · 1 pair (1 confirmed)'
     assert 'No runs open' not in window.statusBar().currentMessage()
-    for plot in (*panel.cycle_plots, *panel.ellipse_plots):
+    for plot in panel.cycle_plots:
         for name in ('left', 'bottom'):
             axis = plot.getAxis(name)
             assert not axis.autoSIPrefix
@@ -67,10 +67,6 @@ def test_mode_geometry_review_tables_and_ellipses(window, tmp_path, size, theme)
             assert axis.labelText
             assert axis.label.isVisible()
         assert all(not entry['item'].autoSIPrefix for entry in plot.getPlotItem().axes.values())
-    for plot in panel.ellipse_plots:
-        line, dot = plot.listDataItems()
-        assert line.opts['pen'].color().name() == active_theme().accent
-        assert dot.opts['brush'].color().name() == active_theme().accent
     for plot in panel.cycle_plots:
         assert [label.text for _, label in plot.getPlotItem().legend.items] == ['Intensity filter', '2 SD rejection']
         samples = [sample.item for sample, _ in plot.getPlotItem().legend.items]
@@ -80,16 +76,13 @@ def test_mode_geometry_review_tables_and_ellipses(window, tmp_path, size, theme)
         QtWidgets.QApplication.processEvents()
         assert panel.tabs.width() <= window.width()
         assert panel.tabs.height() < window.height()
-    assert panel.result_table.horizontalScrollBar().maximum() > 0
-    panel.disclosure.setChecked(True)
-    assert not panel.run_tables.isHidden()
     panel.tabs.setCurrentIndex(1)
     QtWidgets.QApplication.processEvents()
     assert not panel.counts.wordWrap()
     assert panel.counts.width() >= panel.counts.fontMetrics().horizontalAdvance(panel.counts.text())
     panel.tabs.setCurrentIndex(2)
     for index, widget in enumerate(panel.summary_tables):
-        panel.run_tables.setCurrentIndex(index)
+        assert not widget.isHidden()
         QtWidgets.QApplication.processEvents()
         assert widget.horizontalScrollBar().maximum() > 0
         for column in range(widget.columnCount()):
@@ -115,7 +108,6 @@ def test_save_reopen_mode_pair_masks_settings_offline(window, tmp_path):
     source = session_pair(tmp_path)
     window.open_paths([r.path for r in source.runs.values()], synchronous=True)
     panel = window.pb_composition
-    panel.load_registry(spike_toml(tmp_path/'invented.toml'))
     panel.session.pairs[0].confirmed = True
     panel.session.settings['scheme'] = 'rudge_exponential'
     panel.session.runs[panel.session.pairs[0].ic].toggle(8, True)
@@ -134,9 +126,8 @@ def test_save_reopen_mode_pair_masks_settings_offline(window, tmp_path):
     restored = window.pb_composition.session
     assert restored.pairs[0].confirmed
     assert restored.settings['scheme'] == 'rudge_exponential'
-    assert panel.scheme.currentData() == 'rudge_exponential'
-    assert panel.scheme.currentText() == 'Rudge exponential (exact)'
-    assert_allclose(restored.result(restored.pairs[0]).ratios, before.ratios)
+    assert not hasattr(panel, 'scheme')
+    assert_allclose(restored.result(restored.pairs[0]).ic.means, before.ic.means)
     assert not window.is_modified()
     assert json.loads(path.read_text())['presentation']['reduction_mode'] == 'pb_composition'
     # Reimporting verified identical originals in a new location repairs the
@@ -160,8 +151,8 @@ def test_confirmation_toggle_refresh_results_and_mode_status(window, tmp_path):
     panel.refresh()
     assert window.pb_status_label.text() == '2 runs · 1 pair (1 confirmed)'
     assert panel.pair_table.cellWidget(0, 3).isChecked()
-    assert panel.pair_table.item(0, 6).text() == 'Confirmed'
-    assert '1 pair confirmed, results ready' in panel.notice.text()
+    assert panel.pair_table.item(0, 4).text() == 'Confirmed'
+    assert '1 pair confirmed, run means ready' in panel.notice.text()
     assert window.review_shell.state.isHidden()
     for confirmed in (False, True):
         panel.pair_table.cellWidget(0, 3).setChecked(confirmed)
@@ -174,10 +165,10 @@ def test_confirmation_toggle_refresh_results_and_mode_status(window, tmp_path):
             QtWidgets.QApplication.processEvents()
             time.sleep(.005)
         assert panel._results_current
-        assert panel.pair_table.item(0, 6).text() == ('Confirmed' if confirmed else 'Confirm pairing')
+        assert panel.pair_table.item(0, 4).text() == ('Confirmed' if confirmed else 'Confirm pairing')
         assert panel._results[0][0].confirmed is confirmed
         # Unconfirmed pairs remain available as a review preview.
-        assert panel.result_table.rowCount() == 1
+        assert [widget.rowCount() for widget in panel.summary_tables] == [1, 1]
         if not confirmed:
             assert 'before export' in panel.notice.text()
     window.set_reduction_mode('idtims')
@@ -189,7 +180,7 @@ def test_confirmation_toggle_refresh_results_and_mode_status(window, tmp_path):
     assert window.statusBar().currentMessage() == ''
 
 
-def test_guidance_scheme_ids_and_failure_transition(window, tmp_path):
+def test_guidance_measurements_without_spike_and_failure_transition(window, tmp_path):
     window.set_reduction_mode('pb_composition')
     panel = window.pb_composition
     assert 'Drop Phoenix' in panel.notice.text()
@@ -197,18 +188,10 @@ def test_guidance_scheme_ids_and_failure_transition(window, tmp_path):
     session.spike_index = -1
     panel.restore(session.to_dict())
     panel.recompute(synchronous=True)
-    assert 'No spike selected' in panel.notice.text()
-    assert panel.scheme.currentText() == 'Hamelin linear (2025 scheme)'
-    assert panel.scheme.currentData() == 'hamelin_linear_2025'
-    panel.scheme.setCurrentIndex(1)
-    assert panel.session.to_dict()['settings']['scheme'] == 'rudge_exponential'
-    exported = json.loads(json.dumps(panel.session.to_dict()))
-    assert exported['settings']['scheme'] == 'rudge_exponential'
-    panel.restore(exported)
-    assert panel.scheme.currentText() == 'Rudge exponential (exact)'
-    panel.spike_picker.setCurrentIndex(0)
-    panel.recompute(synchronous=True)
-    assert '1 pair confirmed, results ready' in panel.notice.text()
+    assert '1 pair confirmed, run means ready' in panel.notice.text()
+    assert not hasattr(panel, 'spike_picker')
+    assert not hasattr(panel, 'scheme')
+    assert not hasattr(panel, 'legacy')
     panel.session.assign(0, None)
     panel.refresh()
     panel.edit()
@@ -216,7 +199,8 @@ def test_guidance_scheme_ids_and_failure_transition(window, tmp_path):
     assert '1 pair failed' in panel.notice.text()
     assert 'Choose a DS run' in panel.notice.text()
     assert not panel.pair_table.cellWidget(0, 3).isChecked()
-    assert panel.result_table.rowCount() == 0
+    # Even an unpaired run retains its own measured QC summary.
+    assert [widget.rowCount() for widget in panel.summary_tables] == [1, 1]
 
 
 def test_publication_dialog_preview_retry_and_conflict_reload(window, tmp_path):
@@ -251,7 +235,7 @@ def test_publication_dialog_preview_retry_and_conflict_reload(window, tmp_path):
     server.fail_revision = True
     dialog.publish()
     wait()
-    assert 'Save Pb composition revision' in dialog.message.text()
+    assert 'Save Pb ratio revision' in dialog.message.text()
     assert dialog.retry_button.isEnabled()
     server.pb_current = '00000000-0000-0000-0000-000000000099'
     dialog.retry()
@@ -306,3 +290,88 @@ def test_fraction_dialog_suggests_names_and_keeps_invalid_edits_open(window, tmp
     publish.new_fraction()
     assert server.created_fractions[0]['name'] == (expected or 'a1')
     publish.close()
+
+
+def test_legacy_session_note_and_failed_run_clears_old_values(window, tmp_path):
+    session = session_pair(tmp_path)
+    legacy = session.to_dict()
+    legacy['version'] = 1
+    legacy['results'] = [{'composition': 'old stored result'}]
+    window.set_reduction_mode('pb_composition')
+    panel = window.pb_composition
+    panel.restore(legacy)
+    panel.recompute(synchronous=True)
+    assert 'Stored compositions ignored' in panel.notice.text()
+    assert panel.summary_tables[0].item(0, 5) is not None
+    run = panel.session.runs[panel.session.pairs[0].ic]
+    run.mask = {str(cycle): False for cycle in run.data.cycle_numbers}
+    panel.edit()
+    panel.recompute(synchronous=True)
+    assert panel.summary_tables[0].item(0, 5) is None
+    assert 'fewer than two' in panel.summary_tables[0].item(0, 0).text()
+    assert panel.summary_tables[1].item(0, 5) is not None
+
+
+def test_automatic_rejection_guidance_preserves_mask_history(window, tmp_path):
+    window.set_reduction_mode('pb_composition')
+    panel = window.pb_composition
+    panel.restore(session_pair(tmp_path).to_dict())
+    panel.recompute(synchronous=True)
+    cycle = next(c for c, keep in panel._automatic.items() if not keep)
+    before = list(panel._selected_run.history)
+    point = type('Point', (), {'data': lambda self: cycle})()
+    event = type('Event', (), {'accept': lambda self: None})()
+    panel.cycle_clicked(None, [point], event)
+    assert panel._selected_run.history == before
+    assert 'Adjust filters in Settings' in panel.notice.text()
+
+
+def test_dynamic_timsdp_routes_to_pb_and_ordinary_timsdp_stays_idtims(window, tmp_path):
+    from pathlib import Path
+
+    from test_pbcomp_workflow import timsdp_from_workbook
+    session = session_pair(tmp_path)
+    paths = [timsdp_from_workbook(tmp_path/(Path(run.path).stem + '.TIMSDP'), run.path)
+             for run in session.runs.values()]
+    ordinary = tmp_path/'Synthetic_ordinary.TIMSDP'
+    ordinary.write_text('#HEADER\nVersion,2.0,1.0\nMethodName,Synthetic ordinary\n'
+                        '#CYCLES\nCycle,Time,206Pb/204Pb\n1,0,18\n2,1,18.1\n'
+                        '#END,AnalysisCompleted\n')
+    legacy, imported, problems = gui.MainWindow._read_import_modes([*paths, ordinary])
+    assert len(legacy[0]) == 1 and not legacy[1]
+    assert len(imported.runs) == 2 and not problems
+    assert len(imported.pairs) == 1 and imported.pairs[0].ds
+    window.open_paths(paths, synchronous=True)
+    assert window.reduction_mode == 'pb_composition'
+    assert len(window.pb_composition.session.runs) == 2
+
+
+def test_published_ratios_remain_pinned_when_exported_offline(window, tmp_path):
+    from test_pbcomp_publication import PbServer, Tokens
+    from upbdb_fake import LAB
+
+    from rawtims.pbcomp.export import export_composition
+    from rawtims.upbdb import Client
+    from rawtims.upbdb_pbcomp import prepare_publication, send_publication
+    from rawtims_gui.pb_composition_publication import PbCompositionPublishDialog
+
+    window.set_reduction_mode('pb_composition')
+    panel = window.pb_composition
+    panel.restore(session_pair(tmp_path).to_dict())
+    server = PbServer()
+    client = Client('https://synthetic.invalid', cache_dir=tmp_path/'cache', transport=server, token_store=Tokens())
+    client.use_token()
+    pair = panel.session.pairs[0]
+    key = prepare_publication(client, panel.session, pair, {**server.pb_fraction, 'lab_id': LAB,
+                                                          'expected_current_id': None})
+    outcome = send_publication(client, key)
+    dialog = PbCompositionPublishDialog(client, panel)
+    dialog.key = key
+    dialog.published({'ok': outcome})
+    saved = panel.session.export_identities[pair.ic]
+    assert saved['revision_id'] == outcome['revision']['revision_id']
+    assert 'Pb ratio revision is current' in dialog.message.text()
+    record = json.loads(export_composition(panel.session, tmp_path/'published.json').read_text())['records'][0]
+    assert record['revision_id'] == saved['revision_id']
+    assert record['publication'] == saved['publication']
+    dialog.close()

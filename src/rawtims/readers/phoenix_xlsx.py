@@ -5,13 +5,13 @@ Instrument-computed ratio columns are deliberately ignored.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
 from io import BytesIO
 from numbers import Real
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
 
 import numpy as np
 from openpyxl import load_workbook
@@ -93,3 +93,23 @@ def read_phoenix_xlsx(path: str | Path) -> PhoenixPbRun:
                             cycle_array, MappingProxyType(arrays))
     finally:
         book.close()
+
+
+def read_phoenix_timsdp(path: str | Path) -> PhoenixPbRun:
+    """Read only explicit dynamic intensity functions from an IsoLinx CYCLES table."""
+    from .timsdp import read_timsdp
+
+    run = read_timsdp(path)
+    if any(run.names.count(name) != 1 for name in INTENSITY_COLUMNS):
+        raise ValueError(f'{Path(path).name}: requires unique 208Pb Dyn H1-L2 intensity columns')
+    arrays = {name: run.column(name).copy() for name in INTENSITY_COLUMNS}
+    cycles = run.cycle.copy()
+    if len(cycles) < 2 or any(not np.all(np.isfinite(v)) for v in arrays.values()):
+        raise ValueError(f'{Path(path).name}: requires at least two finite aligned intensity cycles')
+    for array in [cycles, *arrays.values()]:
+        array.setflags(write=False)
+    metadata = run.metadata
+    sample = metadata.extra.get('samplelist', {})
+    header = metadata.extra.get('header', {})
+    return PhoenixPbRun(Path(path).name, run.raw.sha256, metadata.method or '', metadata.serial or '',
+                        sample.get('Filename', header.get('Filename', '')), cycles, MappingProxyType(arrays))

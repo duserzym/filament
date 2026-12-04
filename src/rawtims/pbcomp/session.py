@@ -12,23 +12,22 @@ from types import MappingProxyType
 
 import numpy as np
 
+from rawtims.branding import APP_NAME
 from rawtims.readers import read_phoenix_pb_composition
 from rawtims.readers.phoenix_xlsx import INTENSITY_COLUMNS, PhoenixPbRun
 
-from . import load_spike, reduce_pair
-from ._common import INPUT_RATIOS, OUTPUT_RATIOS, readonly
+from ._common import INPUT_RATIOS, readonly
 from .dynamic import reduce_dynamic
+from .measurement import measure_pair
+from .spike import load_spike
 
-TABLE1_HEADERS = ['Sample'] + [label for ratio in (*OUTPUT_RATIOS[:3], *OUTPUT_RATIOS[4:6])
-                             for label in (ratio, '± 2σ')] + [
-    'p', 'eU', 'eM', 'rho64-74', 'rho64-84', 'rho76-86']
 RUN_HEADERS = ['Run', 'N1', 'N2', 'N3', 'Mean 208Pb (V)'] + [
     label for ratio in INPUT_RATIOS for label in (ratio, '%SE (1σ)')]
 FOOTNOTES = [
-    'Uncertainties are absolute ± 2σ; run %SE (1σ) is percent standard error.',
-    'p = spike proportion of total Pb. eU and eM = mass-discrimination factors of IC and DS.',
-    'rho64-74 = corr(206/204,207/204); rho64-84 = corr(206/204,208/204); rho76-86 = corr(207/206,208/206).',
-    'N1 = all cycles; N2 = intensity retained; N3 = retained after automatic rejection and manual overrides.',
+    'Run %SE is relative 1σ standard error in percent.',
+    'N1 = all cycles; N2 = intensity retained; N3 = automatic retained and manually allowed.',
+    'Mean 208Pb (V) uses intensity-retained cycles before outlier and manual exclusions.',
+    f'{APP_NAME} measures; ID-TIMS Reduction calculates the composition.',
 ]
 
 
@@ -125,11 +124,12 @@ class CompositionSession:
     def __init__(self):
         self.runs = {}
         self.pairs = []
-        self.settings = {'scheme': 'hamelin_linear_2025', 'min_relative_intensity': .2,
-                         'outlier_sd': 2., 'legacy_epsilon_mass': False}
+        self.settings = {'min_relative_intensity': .2, 'outlier_sd': 2.}
         self.spikes = []
         self.spike_index = -1
         self.targets = {}
+        self.export_identities = {}
+        self.migration_note = ''
 
     @property
     def spike(self):
@@ -199,12 +199,11 @@ class CompositionSession:
                               mask=run.mask)
 
     def result(self, pair):
-        if self.spike is None:
-            raise ValueError('Choose a versioned 74 spike from upbdb or a local TOML registry')
         if not pair.ds:
             raise ValueError('Choose a DS run and confirm this pair')
         ic, ds = self.runs[pair.ic], self.runs[pair.ds]
-        return reduce_pair(ic.data, ds.data, self.spike, **self.settings, ic_mask=ic.mask, ds_mask=ds.mask)
+        options = {k: self.settings[k] for k in ('min_relative_intensity', 'outlier_sd')}
+        return measure_pair(ic.data, ds.data, **options, ic_mask=ic.mask, ds_mask=ds.mask)
 
     def results(self):
         rows = []
@@ -216,16 +215,17 @@ class CompositionSession:
         return rows
 
     def to_dict(self):
-        return {'version': 1, 'runs': [r.to_dict() for r in self.runs.values()],
+        return {'version': 2, 'runs': [r.to_dict() for r in self.runs.values()],
                 'pairs': [asdict(p) for p in self.pairs], 'settings': self.settings,
-                'spikes': self.spikes, 'spike_index': self.spike_index, 'targets': self.targets}
+                'spikes': self.spikes, 'spike_index': self.spike_index, 'targets': self.targets,
+                'export_identities': self.export_identities}
 
     @classmethod
     def from_dict(cls, data):
         session = cls()
         if not data:
             return session
-        if data.get('version') != 1:
+        if data.get('version') not in (1, 2):
             raise ValueError('Unsupported Pb composition session version')
         for record in data['runs']:
             raw = record['data']
@@ -240,16 +240,17 @@ class CompositionSession:
                                                       record['mask'], record['history'], record.get('redo', []))
         session.pairs = [Pair(**p) for p in data['pairs']]
         session.settings.update(data['settings'])
-        session.spikes, session.spike_index = data['spikes'], data['spike_index']
+        session.spikes, session.spike_index = data.get('spikes', []), data.get('spike_index', -1)
         session.targets = data.get('targets', {})
-        if session.settings['scheme'] not in ('hamelin_linear_2025', 'rudge_exponential'):
-            raise ValueError('Unknown Pb composition uncertainty scheme')
+        session.export_identities = data.get('export_identities', {})
+        if data.get('version') == 1 or data.get('results'):
+            session.migration_note = 'Stored compositions ignored. ID-TIMS Reduction calculates composition.'
+            if any(any(run.mask.values()) for run in session.runs.values()):
+                session.migration_note += ' Automatic filters still apply to saved manual allows.'
         for name, positive in (('outlier_sd', True), ('min_relative_intensity', False)):
             value = session.settings[name]
             if not isinstance(value, (int, float)) or not np.isfinite(value) or value < 0 or (positive and value == 0):
                 raise ValueError('Invalid Pb composition filter threshold')
-        if not isinstance(session.settings['legacy_epsilon_mass'], bool):
-            raise TypeError('Invalid Pb composition epsilon setting')
         if not -1 <= session.spike_index < len(session.spikes):
             raise ValueError('Invalid Pb composition spike selection')
         for spike in session.spikes:
@@ -272,11 +273,6 @@ class CompositionSession:
             if pair.ds:
                 used_ds.add(pair.ds)
         return session
-
-
-def result_row(sample, result):
-    return [sample, *[float(v) for i in (0, 1, 2, 4, 5) for v in (result.ratios[i], result.sigma2[i])],
-            result.inversion.p, result.inversion.eU, result.inversion.eM, *map(float, result.rhos[:3])]
 
 
 def run_row(name, summary):

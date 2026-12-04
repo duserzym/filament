@@ -2,9 +2,8 @@
 import os
 from uuid import uuid4
 
-import numpy as np
 import pytest
-from pbcomp_synthetic import forward, spike_dict, workbook
+from pbcomp_synthetic import forward, workbook
 
 from rawtims.pbcomp.session import CompositionSession
 from rawtims.upbdb import Client
@@ -14,7 +13,6 @@ from rawtims.upbdb_pbcomp import (
     fraction_payload,
     prepare_publication,
     send_publication,
-    spike_versions,
 )
 
 pytestmark = [pytest.mark.live, pytest.mark.skipif(
@@ -32,32 +30,19 @@ class EnvironmentToken:
         pass
 
 
-@pytest.mark.parametrize('scheme', ['hamelin_linear_2025', 'rudge_exponential'])
-def test_live_pb_composition_round_trip(tmp_path, request, scheme):
+def test_live_pb_ratio_round_trip(tmp_path, request):
     # Credentials alone must never turn a regular quick/full run into writes.
     if request.config.getoption('markexpr') != 'live':
         pytest.skip('Explicitly select this test with pytest -m live')
     client = Client(os.environ['UPBDB_URL'], cache_dir=tmp_path/'cache', token_store=EnvironmentToken())
-    client.use_token()  # GET /v1/accounts/me, same path as desktop sign-in.
+    client.use_token()
     labs = api_list(client, 'labs')
     requested_lab = os.environ.get('UPBDB_LAB_ID')
     lab = next((lab for lab in labs if lab['id'] == requested_lab), None) if requested_lab else next(
         (lab for lab in labs if lab.get('my_role') in ('owner', 'member') or lab.get('can_manage')), None)
-    assert lab, 'Test token needs a writable lab (optionally select it with UPBDB_LAB_ID)'
+    assert lab, 'Test token needs a writable throwaway lab (optionally select UPBDB_LAB_ID)'
     lab_id = lab['id']
     invented = 'FILAMENT-SYNTHETIC-' + uuid4().hex
-    # Provision an explicitly synthetic calibration so no real calibration or
-    # lab specimen is needed and the synthetic forward model stays consistent.
-    solution = client._request('POST', 'tims/spikes', payload={
-        'lab_id': lab_id, 'registry_id': invented, 'name': invented, 'spike_type': '74',
-        'isotopes': ['207Pb', '204Pb'], 'description': 'Invented filament integration test',
-        'first_version': {'version': 'synthetic-1', 'composition': {
-            'ratios': spike_dict()['spike']['versions'][0]['ratios'], 'concentrations': {}}},
-    }).payload
-    version_id = solution['subfractions'][0]['versions'][0]['id']
-    choices = spike_versions(client, lab_id)
-    choice = next(c for c in choices if c['version_id'] == version_id)
-    assert choice['current'] and choice['content_hash']
     sample = client._request('POST', 'samples', payload={
         'name': invented, 'comment': 'Invented synthetic Pb composition; no real lab data',
     }).payload
@@ -75,20 +60,35 @@ def test_live_pb_composition_round_trip(tmp_path, request, scheme):
     pair = session.pairs[0]
     assert pair.ds and not pair.confirmed
     pair.confirmed = True
-    session.settings['scheme'] = scheme
-    session.spikes, session.spike_index = [choice], 0
     local = session.result(pair)
     key = prepare_publication(client, session, pair, {**target, 'expected_current_id': None})
     outcome = send_publication(client, key)
     revision_id = outcome['revision']['revision_id']
     assert outcome['current']['is_current']
-    rows = api_list(client, 'tims/pb-compositions', sample_id=sample['id'])
+    rows = api_list(client, 'tims/pb-ratio-revisions', sample_id=sample['id'])
     stored = next(r for r in rows if r['revision_id'] == revision_id)
-    detail = client._request('GET', 'tims/pb-compositions/' + revision_id).payload
-    for record in (stored, detail):
-        assert record['is_current'] and record['fraction_id'] == fraction['id']
-        assert record['spike']['version_id'] == version_id
-        np.testing.assert_array_equal([record[k] for k in ('r64', 'r74', 'r84')], local.ratios[:3])
-        np.testing.assert_array_equal(record['cov'], local.covariance)
-    assert {'ic_acquisition_id', 'ds_acquisition_id', 'ic', 'ds'} <= detail['evidence'].keys()
+    detail = client._request('GET', 'tims/pb-ratio-revisions/' + revision_id).payload
+    assert stored['is_current'] and detail['is_current']
+    assert stored['content_hash'] == detail['content_hash']
+    for role in ('ic', 'ds'):
+        summary = getattr(local, role)
+        assert detail[role]['means'] == summary.to_dict()['means']
+        assert detail[role]['se_pct'] == summary.to_dict()['se_pct']
+        assert detail[role]['N3'] == sum(a and b for a, b in zip(
+            detail[role]['masks']['outlier'], detail[role]['masks']['manual'], strict=True))
+        file = detail['files'][role]
+        original = client.download_blob({**file, 'sha256': file['blob_sha256']})
+        from rawtims.upbdb_transfer import file_digest
+        assert file_digest(original) == (detail[role]['sha256'], file['size_bytes'])
     assert send_publication(client, key) == outcome
+    # Publishing a new measured revision changes only the ratio current. A stale
+    # preview must preserve that current and return explicit-choice conflict.
+    from rawtims.upbdb_pbcomp import PbPublicationError
+    run = session.runs[pair.ic]
+    accepted = local.ic.accepted_mask
+    run.toggle(int(run.data.cycle_numbers[next(i for i, keep in enumerate(accepted) if keep)]), True)
+    stale = prepare_publication(client, session, pair, {**target, 'expected_current_id': None})
+    with pytest.raises(PbPublicationError) as error:
+        send_publication(client, stale)
+    assert error.value.status == 409 and error.value.code == 'current_conflict'
+    assert api_list(client, 'tims/pb-compositions', sample_id=sample['id']) == []

@@ -1,25 +1,31 @@
 """Synthetic tests for the standalone DS74 composition engine."""
 from __future__ import annotations
-from dataclasses import FrozenInstanceError
+
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from dataclasses import FrozenInstanceError
+from pathlib import Path
 from types import SimpleNamespace
-import numpy as np
-from numpy.testing import assert_allclose
-import pytest
-from openpyxl import Workbook, load_workbook
 
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose
+from openpyxl import Workbook, load_workbook
 from pbcomp_synthetic import forward, intensities, six, spike_dict, spike_toml, workbook
-from rawtims.pbcomp import load_spike, reduce_pair
+
 from rawtims.pbcomp._common import INPUT_RATIOS
 from rawtims.pbcomp.combine import combine
 from rawtims.pbcomp.dynamic import reduce_dynamic
-from rawtims.pbcomp.inversion import invert, epsilon
-from rawtims.pbcomp.uncertainty import covariance_from_se, exponential_jacobians, propagate
+from rawtims.pbcomp.inversion import epsilon, invert
+from rawtims.pbcomp.legacy import load_spike, reduce_pair
+from rawtims.pbcomp.uncertainty import (
+    covariance_from_se,
+    exponential_jacobians,
+    propagate,
+)
 from rawtims.readers import UnsupportedFile, open_run, read_phoenix_pb_composition
 from rawtims.readers.phoenix_xlsx import INTENSITY_COLUMNS
 
@@ -71,7 +77,7 @@ def test_dynamic_noiseless_ratios_and_exact_planted_masks(tmp_path):
     result = reduce_dynamic(read_phoenix_pb_composition(path))
     assert (result.N1, result.N2, result.N3) == (40, 38, 36)
     assert np.flatnonzero(~result.intensity_mask).tolist() == [0, 1]
-    assert np.flatnonzero(~result.outlier_mask).tolist() == [0, 1]
+    assert np.flatnonzero(~result.outlier_mask).tolist() == [0, 1, 2, 3]
     assert_allclose(result.means, six([17.5, 15.5, 37.5]), rtol=0, atol=1e-12)
     original = read_phoenix_pb_composition(path)
     assert result.mean_I208S1 == np.mean(original.intensities["Pb208 S1 int"][2:])
@@ -252,8 +258,8 @@ def test_combine_identical_half_covariance_and_inflation():
 
 def _pair(tmp_path, label="S1"):
     _, M, U, _ = forward()
-    ic = workbook(tmp_path / f"{label}-IC.xlsx", U[:3], noise=2e-5, seed=74)
-    ds = workbook(tmp_path / f"{label}-DS.xlsx", M, noise=2e-5, seed=75)
+    ic = workbook(tmp_path / f"{label}-IC.xlsx", U[:3], noise=2e-5, seed=74+sum(map(ord, label)))
+    ds = workbook(tmp_path / f"{label}-DS.xlsx", M, noise=2e-5, seed=75+sum(map(ord, label)))
     return ic, ds
 
 
@@ -275,30 +281,38 @@ def test_pair_result_provenance_serialization_and_scheme(tmp_path):
     assert_allclose(combine([exp_result, exp_result]).covariance, exp_result.VN/2, rtol=1e-10)
 
 
-@pytest.mark.parametrize("scheme", ["hamelin_linear_2025", "rudge_exponential"])
-def test_cli_two_pairs_and_atomic_failure(tmp_path, scheme):
+def test_cli_two_pairs_and_atomic_failure(tmp_path):
     pairs = [_pair(tmp_path, name) for name in ("S1", "S2")]
-    spike = spike_toml(tmp_path / "spike.toml")
     output = tmp_path / "out.json"
-    command = [sys.executable, "scripts/pbcomp_reduce.py", "--spike", str(spike), "--scheme", scheme,
-               "--legacy-epsilon-mass", "--json", str(output)]
+    command = [sys.executable, "scripts/pbcomp_reduce.py", "--json", str(output)]
     for ic, ds in pairs:
         command += ["--pair", str(ic), str(ds)]
     environment = dict(os.environ)
     environment.pop("PYTHONPATH", None)
     process = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], env=environment,
-                             capture_output=True, text=True, timeout=30)
+                             check=False, capture_output=True, text=True, timeout=30)
     assert process.returncode == 0, process.stderr
     payload = json.loads(output.read_text())
-    assert len(payload) == 2
-    assert all(p["parameters"]["scheme"] == scheme and p["parameters"]["legacy_epsilon_mass"] for p in payload)
-    assert all(p["ic"]["N1"] == 40 and p["ds"]["N3"] == 36 for p in payload)
+    assert payload["format"] == "filament-pb-ratios/1"
+    assert len(payload["records"]) == 2
+    assert all(p["publication"]["ic"]["N1"] == 40 and p["publication"]["ds"]["N3"] == 36 for p in payload["records"])
     original = output.read_bytes()
     process = subprocess.run(command+["--pair", str(tmp_path / "missing.xlsx"), str(pairs[0][1])],
                              cwd=Path(__file__).resolve().parents[1], env=environment,
-                             capture_output=True, text=True, timeout=30)
+                             check=False, capture_output=True, text=True, timeout=30)
     assert process.returncode != 0 and "missing.xlsx" in process.stderr
     assert output.read_bytes() == original
+
+
+def test_cli_rejects_duplicate_original_without_traceback(tmp_path):
+    original = workbook(tmp_path/'same.xlsx')
+    duplicate = tmp_path/'duplicate.xlsx'
+    duplicate.write_bytes(original.read_bytes())
+    command = [sys.executable, 'scripts/pbcomp_reduce.py', '--pair', str(original), str(duplicate),
+               '--json', str(tmp_path/'output.json')]
+    process = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
+    assert process.returncode == 1 and 'distinct' in process.stderr
+    assert 'Traceback' not in process.stderr
 
 
 @pytest.mark.parametrize("bad", ["version_scalar", "ratios_scalar", "type_list", "no_error_type"])
@@ -317,11 +331,6 @@ def test_spike_malformed_schema_is_a_clear_error(tmp_path, bad):
     path.write_text(text)
     with pytest.raises(ValueError):
         load_spike(path)
-    process = subprocess.run([sys.executable, 'scripts/pbcomp_reduce.py', '--spike', str(path),
-                              '--pair', 'S1-IC', 'S1-DS', '--json', str(tmp_path/'out.json')],
-                             capture_output=True, text=True, timeout=30)
-    assert process.returncode != 0
-    assert 'pbcomp_reduce:' in process.stderr and 'Traceback' not in process.stderr
 
 
 def test_hamelin_independent_reference_equations():
@@ -362,5 +371,5 @@ def test_dynamic_negative_204_outlier_uses_reference_filter(tmp_path):
     arrays["Pb204+Hg204 S1 int"][2:4] *= -1
     result = reduce_dynamic(read_phoenix_pb_composition(workbook(tmp_path / 'S1.xlsx', arrays=arrays)))
     assert (result.N1, result.N2, result.N3) == (40, 38, 36)
-    assert np.flatnonzero(~result.outlier_mask).tolist() == [0, 1]
+    assert np.flatnonzero(~result.outlier_mask).tolist() == [0, 1, 2, 3]
     assert_allclose(result.means, six([17.5, 15.5, 37.5]), rtol=0, atol=1e-12)

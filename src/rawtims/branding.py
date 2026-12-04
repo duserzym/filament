@@ -39,6 +39,8 @@ SESSION_EXTENSION = ".rawtims"
 # Database snapshot schemas and keychain service stay stable across app renames.
 DATABASE_LINK_FORMAT = "filament database link"
 DATABASE_CACHE_FORMAT = "filament database cache"
+# A fixed interchange identifier; keep stable if the display name changes.
+PB_RATIO_EXPORT_FORMAT = "filament-pb-ratios/1"
 DATABASE_KEYRING_SERVICE = "filament"
 DATABASE_PASSWORD_ENV = "FILAMENT_UPBDB_PASSWORD"
 

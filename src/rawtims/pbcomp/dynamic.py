@@ -21,13 +21,14 @@ class DynamicResult:
     intensity_mask: np.ndarray
     outlier_mask: np.ndarray
     accepted_mask: np.ndarray
+    manual_mask: np.ndarray
 
     def to_dict(self):
         return {"N1": self.N1, "N2": self.N2, "N3": self.N3, "mean_I208S1": self.mean_I208S1,
                 "means": dict(zip(INPUT_RATIOS, map(float, self.means))),
                 "se_pct": dict(zip(INPUT_RATIOS, map(float, self.se_pct))),
                 "intensity_mask": self.intensity_mask.tolist(), "outlier_mask": self.outlier_mask.tolist(),
-                "accepted_mask": self.accepted_mask.tolist()}
+                "accepted_mask": self.accepted_mask.tolist(), "manual_mask": self.manual_mask.tolist()}
 
 
 def _ratios(r, reference=None):
@@ -79,15 +80,16 @@ def reduce_dynamic(run: PhoenixPbRun, *, min_relative_intensity=0.2, outlier_sd=
             mean, sd = np.mean(initial[:2], axis=1), np.std(initial[:2], axis=1, ddof=1)
             outlier = np.all((initial[:2] > (mean-outlier_sd*sd)[:, None]) &
                              (initial[:2] < (mean+outlier_sd*sd)[:, None]), axis=0)
-            accepted = np.zeros(n, dtype=bool)
-            accepted[np.flatnonzero(mask)] = outlier
-            # Explicit cycle-number overrides apply after automatic filters.
-            # Original filter masks remain available for shaded review/evidence.
+            automatic = np.zeros(n, dtype=bool)
+            automatic[np.flatnonzero(mask)] = outlier
+            manual = np.ones(n, dtype=bool)
+            # A manual mask can exclude cycles; it never overrides automatic rejection.
             for cycle, include in (overrides or {}).items():
                 matches = np.flatnonzero(run.cycle_numbers == int(cycle))
                 if len(matches) != 1 or not isinstance(include, bool):
                     raise ValueError('manual mask requires unique cycle numbers and boolean values')
-                accepted[matches[0]] = include
+                manual[matches[0]] = include
+            accepted = automatic & manual
             n3 = int(np.sum(accepted))
             if n3 < 2:
                 raise ValueError("strict outlier filter retained fewer than two cycles (possibly zero variance)")
@@ -99,4 +101,4 @@ def reduce_dynamic(run: PhoenixPbRun, *, min_relative_intensity=0.2, outlier_sd=
         except FloatingPointError as error:
             raise ValueError("dynamic ratio calculation is nonfinite") from error
     return DynamicResult(n, n2, n3, float(np.mean(I208S1)), readonly(means), readonly(se),
-                         readonly(mask, bool), readonly(outlier, bool), readonly(accepted, bool))
+                         readonly(mask, bool), readonly(automatic, bool), readonly(accepted, bool), readonly(manual, bool))

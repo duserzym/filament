@@ -99,50 +99,150 @@ def test_added_rerun_revokes_unconfirmed_proposal(tmp_path):
     assert session.pairs[0].ds is None
 
 
-def test_masks_live_result_and_portable_history(tmp_path):
+def test_masks_measured_result_and_portable_history(tmp_path):
     session = session_pair(tmp_path)
     pair = session.pairs[0]
     before = session.result(pair)
     run = session.runs[pair.ic]
     assert not before.ic.accepted_mask[0]
-    run.toggle(1, False)  # Force inclusion of an intensity-filtered cycle.
+    run.toggle(1, False)  # A manual allow cannot restore an automatic rejection.
+    assert not session.result(pair).ic.accepted_mask[0]
+    run.toggle(8, True)
     after = session.result(pair)
-    assert after.ic.accepted_mask[0]
-    assert after.ic.N3 == before.ic.N3 + 1
+    assert not after.ic.accepted_mask[7]
+    assert after.ic.N3 == before.ic.N3 - 1
+    assert after.ic.N3 == np.sum(after.ic.outlier_mask & after.ic.manual_mask)
     run.undo_edit()
-    assert_allclose(session.result(pair).ratios, before.ratios)
+    assert_allclose(session.result(pair).ic.means, before.ic.means)
     run.undo_edit(True)
     reopened = CompositionSession.from_dict(json.loads(json.dumps(session.to_dict())))
-    assert reopened.runs[pair.ic].history[-1]['cycle'] == 1
-    assert_allclose(reopened.result(reopened.pairs[0]).ratios, after.ratios)
+    assert reopened.runs[pair.ic].history[-1]['cycle'] == 8
+    assert_allclose(reopened.result(reopened.pairs[0]).ic.means, after.ic.means)
     assert reopened.settings == session.settings
+    assert not hasattr(after, 'inversion') and not hasattr(after, 'covariance')
 
 
-def test_exports_table_order_precision_and_atomic_failure(tmp_path):
+def test_exports_run_tables_exact_offline_package_and_atomic_failure(tmp_path):
+    from rawtims.pbcomp.wire import normalize_publication
+    from rawtims.upbdb_transfer import canonical_json, sha256
     session = session_pair(tmp_path)
     result = session.result(session.pairs[0])
     path = export_composition(session, tmp_path/'invented.xlsx')
     book = load_workbook(path)
-    assert book.sheetnames == ['Table 1', 'Table S1 IC', 'Table S2 DS']
-    assert [book['Table 1'].cell(1, i).value for i in (3, 5, 7, 9, 11)] == ['± 2σ'] * 5
-    assert book['Table 1']['L1'].value == 'p'
-    assert book['Table 1']['B2'].value == pytest.approx(result.ratios[0])
-    assert '2SD' not in str(list(book['Table 1'].values))
-    assert 'p = spike proportion' in str(list(book['Table 1'].values))
-    assert 'Uncertainties are absolute ± 2σ' in str(list(book['Table 1'].values))
-    assert [book['Table S1 IC'].cell(1, i).value for i in range(2, 5)] == ['N1', 'N2', 'N3']
-    for sheet in ('Table S1 IC', 'Table S2 DS'):
-        assert [book[sheet].cell(1, i).value for i in (7, 9, 11)] == ['%SE (1σ)'] * 3
+    assert book.sheetnames == ['Table S1 IC', 'Table S2 DS']
+    for role, sheet in (('ic', 'Table S1 IC'), ('ds', 'Table S2 DS')):
+        assert [book[sheet].cell(1, i).value for i in range(3, 6)] == ['N1', 'N2', 'N3']
+        assert book[sheet]['G2'].value == pytest.approx(getattr(result, role).means[0])
+        assert [book[sheet].cell(1, i).value for i in (8, 10, 12)] == ['%SE (1σ)'] * 3
     book.close()
-    data = json.loads(export_composition(session, tmp_path/'invented.json').read_text())
-    assert data['results'][0]['covariance'] == result.covariance.tolist()
-    assert data['session']['pairs'][0]['confirmed']
+    export = export_composition(session, tmp_path/'invented.json')
+    data = json.loads(export.read_text())
+    assert set(data) == {'format', 'records'} and data['format'] == 'filament-pb-ratios/1'
+    record = data['records'][0]
+    assert set(record) == {'revision_id', 'sample_name', 'fraction_name', 'publication', 'parameters', 'files'}
+    assert record['revision_id'] is None and record['fraction_name'] == 'l3'
+    normalized = normalize_publication(record['publication'])
+    assert normalized['canonical_hash'] == sha256(canonical_json(normalized['canonical_row']))
+    for role in ('ic', 'ds'):
+        original = record['files'][role]
+        actual = (tmp_path/original['relative_path']).read_bytes()
+        assert len(actual) == original['size_bytes'] and sha256(actual) == original['sha256']
+        assert original['file_id'] == record['publication'][role]['file_id']
+        assert record['publication'][role]['masks']['manual'] == [True]*result.ic.N1
+    repeated = json.loads(export_composition(session, tmp_path/'again.json').read_text())
+    assert repeated == data  # Local publication identities are stable.
     assert composition_text(17.523456789, .001234567) == ('17.523457', '0.001235')
     original = path.read_bytes()
     session.pairs[0].ds = None
     with pytest.raises(ValueError):
         export_composition(session, path)
     assert path.read_bytes() == original
+
+
+def test_legacy_compositions_are_ignored_and_filters_preserved(tmp_path):
+    session = session_pair(tmp_path)
+    saved = session.to_dict()
+    saved.update(version=1, results=[{'ratios': 'untrusted legacy cached result'}])
+    saved['settings'].update(scheme='rudge_exponential', legacy_epsilon_mass=True)
+    restored = CompositionSession.from_dict(saved)
+    assert restored.migration_note.startswith('Stored compositions ignored')
+    assert restored.settings == saved['settings'] and restored.pairs[0].confirmed
+    assert restored.result(restored.pairs[0]).to_dict().keys() == {'ic', 'ds', 'parameters', 'engine_version'}
+    assert 'scheme' not in restored.result(restored.pairs[0]).parameters
+
+
+def timsdp_from_workbook(path, source):
+    from rawtims.readers import read_phoenix_pb_composition
+    from rawtims.readers.phoenix_xlsx import INTENSITY_COLUMNS
+    run = read_phoenix_pb_composition(source)
+    lines = ['#HEADER', 'Version,2.0,1.0', 'MethodName,Synthetic dynamic Pb',
+             '#SAMPLELIST', 'SampleSerialNo,Synthetic', '#CYCLES',
+             'Cycle,Time,' + ','.join(INTENSITY_COLUMNS)]
+    for i, cycle in enumerate(run.cycle_numbers):
+        lines.append(','.join([str(cycle), str(i), *[repr(float(run.intensities[k][i])) for k in INTENSITY_COLUMNS]]))
+    lines += ['#END,AnalysisCompleted']
+    path.write_text('\n'.join(lines) + '\n')
+    return path
+
+
+def test_timsdp_cycles_and_xlsx_reduce_identically(tmp_path):
+    from rawtims.pbcomp.dynamic import reduce_dynamic
+    from rawtims.readers import read_phoenix_pb_composition
+    source = workbook(tmp_path/'01_Synthetic_L3_IC.xlsx')
+    text = timsdp_from_workbook(tmp_path/'01_Synthetic_L3_IC.TIMSDP', source)
+    xlsx, timsdp = map(read_phoenix_pb_composition, (source, text))
+    assert_allclose(reduce_dynamic(xlsx).means, reduce_dynamic(timsdp).means, rtol=0, atol=0)
+    assert_allclose(reduce_dynamic(xlsx).se_pct, reduce_dynamic(timsdp).se_pct, rtol=0, atol=0)
+
+
+def test_json_export_refuses_tampered_originals_without_replacing_destination(tmp_path):
+    session = session_pair(tmp_path)
+    target = export_composition(session, tmp_path/'invented.json')
+    original = target.read_bytes()
+    Path = __import__('pathlib').Path
+    Path(next(iter(session.runs.values())).path).write_bytes(b'changed synthetic bytes')
+    with pytest.raises(ValueError, match='original bytes changed'):
+        export_composition(session, target)
+    assert target.read_bytes() == original
+
+
+def test_online_identity_is_reused_only_for_exact_review(tmp_path):
+    from rawtims.upbdb_transfer import canonical_json
+    session = session_pair(tmp_path)
+    pair = session.pairs[0]
+    output = tmp_path/'ratios.json'
+    original = json.loads(export_composition(session, output).read_text())['records'][0]
+    session.export_identities[pair.ic] = {**original, 'revision_id': '00000000-0000-0000-0000-000000000001'}
+    exact = json.loads(export_composition(session, output).read_text())['records'][0]
+    assert exact['revision_id'] == '00000000-0000-0000-0000-000000000001'
+    assert exact['publication'] == original['publication']
+    run = session.runs[pair.ic]
+    run.toggle(8, True)
+    run.undo_edit()  # Identical masks/statistics, but new redo audit history.
+    changed = json.loads(export_composition(session, output).read_text())['records'][0]
+    assert changed['revision_id'] is None
+    assert changed['parameters']['canonical_json'] != original['parameters']['canonical_json']
+    assert json.loads(changed['parameters']['canonical_json'])['history']['ic']['redo']
+    assert canonical_json(changed['publication']['ic']['means']) == canonical_json(original['publication']['ic']['means'])
+
+
+def test_runtime_measurement_paths_do_not_import_legacy_maths():
+    import subprocess
+    import sys
+    check = subprocess.run([sys.executable, '-c',
+        ("import sys; import rawtims.pbcomp.session, rawtims.pbcomp.export, rawtims.upbdb_pbcomp, rawtims_gui.pb_composition; "
+        "assert not any('rawtims.pbcomp.' + name in sys.modules for name in ('inversion','combine','legacy','result','uncertainty'))")],
+        check=False, capture_output=True, text=True, timeout=30)
+    assert check.returncode == 0, check.stderr
+
+
+def test_excel_labels_remain_text(tmp_path):
+    session = session_pair(tmp_path)
+    session.pairs[0].sample = '=1+1'
+    book = load_workbook(export_composition(session, tmp_path/'literal.xlsx'))
+    assert book['Table S1 IC']['A2'].value == '=1+1'
+    assert book['Table S1 IC']['A2'].data_type == 's'
+    book.close()
 
 
 def test_relative_ml_overdispersion_analytic_symmetric_case():

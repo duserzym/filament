@@ -139,6 +139,14 @@ INPUT_FIELDS = {
 }
 
 
+# PbRatioIn/PbRatioCurrentIn, split contract v1. Pb run nesting is checked
+# strictly by the wire normalizer; parity tests compare it with real schemas.
+INPUT_FIELDS['pb-ratio-revisions'] = (
+    {'fraction_id', 'parameter_set_id', 'engine', 'engine_version', 'app_version', 'ic', 'ds', 'canonical_row', 'canonical_hash'},
+    {'fraction_id', 'parameter_set_id', 'engine', 'engine_version', 'app_version', 'ic', 'ds', 'canonical_row', 'canonical_hash', 'parent_revision_id', 'warnings'})
+INPUT_FIELDS['pb-ratio-current'] = INPUT_FIELDS['pb-composition-current']
+
+
 def input_error(schema, data):
     required, allowed = INPUT_FIELDS[schema]
     if not isinstance(data, dict) or not required <= data.keys() or data.keys() - allowed:
@@ -220,7 +228,7 @@ def input_error(schema, data):
                 or not data['evidence'] or not data['canonical_row']
                 or not isinstance(data.get('warnings', []), list) or len(data.get('warnings', [])) > 1000
                 or data.get('citation') is not None and not isinstance(data['citation'], str))
-    if schema == 'pb-composition-current':
+    if schema in ('pb-composition-current', 'pb-ratio-current'):
         return text_error(data, {'idempotency_key': 200}, ('idempotency_key',))
     return False
 
@@ -305,6 +313,8 @@ class FakeServer:
             return Response(200, {}, {})
         data = json.loads(body) if body and headers.get('Content-Type') == 'application/json' else None
         schema = path.removeprefix('/v1/tims/reduction/')
+        if schema.endswith('/pb-ratio-current'):
+            schema = 'pb-ratio-current'
         if schema.endswith('/pb-composition-current'):
             schema = 'pb-composition-current'
         if method == 'POST' and schema in INPUT_FIELDS and input_error(schema, data):
@@ -336,7 +346,8 @@ class FakeServer:
         key = (self.author, method, path, headers.get('Idempotency-Key'))
         if not readonly_post and key[-1] and key in self.idempotency:
             old_body, response = self.idempotency[key]
-            assert body == old_body, 'Idempotency key reused with different bytes'
+            if body != old_body:
+                return self.error(409, 'idempotency_conflict' if path.endswith('/pb-ratio-current') else 'idempotency_key_reused')
             return response
         response = self.route(method, path, query, headers, body, data)
         if readonly_post and response.status == 200:

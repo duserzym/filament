@@ -392,11 +392,31 @@ class MainWindow(QtWidgets.QMainWindow):
                 candidates.extend(_walk(path))
             else:
                 candidates.append(path)
+        from rawtims.readers.phoenix_xlsx import INTENSITY_COLUMNS
+        def dynamic_timsdp(path):
+            if path.suffix.lower() != '.timsdp':
+                return False
+            # Inspect only the section header; ordinary TIMSDP stays ID-TIMS.
+            try:
+                with path.open(encoding='utf-8-sig', errors='replace') as handle:
+                    cycles = False
+                    for line in handle:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        if line.startswith('#'):
+                            cycles = line.partition(',')[0].upper() == '#CYCLES'
+                        elif cycles:
+                            columns = [column.strip() for column in line.split(',')]
+                            return set(INTENSITY_COLUMNS).issubset(columns)
+            except OSError:
+                return False
+            return False
         composition, other = [], []
         for path in candidates:
             if is_ignored(path):
                 continue
-            (composition if path.suffix.lower() == '.xlsx' else other).append(path)
+            (composition if path.suffix.lower() == '.xlsx' or dynamic_timsdp(path) else other).append(path)
         if not composition:
             return read_paths(other), None, []
         from rawtims.pbcomp.session import CompositionSession
@@ -2327,7 +2347,6 @@ class MainWindow(QtWidgets.QMainWindow):
     def refresh_theme(self) -> None:
         if self.pb_composition is not None:
             self.pb_composition.review_run()
-            self.pb_composition.plot_ellipses()
         from rawtims_gui.resources import EducationalSession
         for dialog in self.findChildren(EducationalSession):
             dialog.refresh()

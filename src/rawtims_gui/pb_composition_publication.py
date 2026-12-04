@@ -1,4 +1,4 @@
-"""Explicit sample/fraction selection and recoverable composition publication."""
+"""Explicit sample/fraction selection and recoverable measured-ratio publication."""
 from __future__ import annotations
 
 import json
@@ -22,7 +22,7 @@ from rawtims_gui.pb_composition import button
 
 class PbCompositionPublishDialog(TaskDialog):
     def __init__(self, client, workspace):
-        super().__init__(workspace, 'Publish Pb composition to upbdb')
+        super().__init__(workspace, 'Publish measured Pb ratios to upbdb')
         self.client, self.workspace = client, workspace
         self.key = None
         self.conflict = False
@@ -59,7 +59,7 @@ class PbCompositionPublishDialog(TaskDialog):
         form.addRow('Pb composition fraction', fraction_row)
         self.preview = QtWidgets.QPlainTextEdit()
         self.preview.setReadOnly(True)
-        self.preview.setPlainText('Choose a confirmed pair, sample and fraction, then preview. Publication uploads both originals, saves a revision and makes it current with an expected-current check.')
+        self.preview.setPlainText('Choose a confirmed pair, sample and fraction, then preview. Publication uploads both originals and saves a Pb ratio revision. Making it current checks the previous choice.')
         self.body.addWidget(self.preview, 1)
         controls = QtWidgets.QHBoxLayout()
         button(controls, 'Preview publication', self.prepare)
@@ -74,7 +74,7 @@ class PbCompositionPublishDialog(TaskDialog):
         self.saved.addItem('Choose a saved unfinished publication…', None)
         for key, spec in client.reduction_journal().entries('pbcomp-publication:'):
             if not spec.get('complete'):
-                self.saved.addItem(f"{spec['body']['canonical_row']['sample']} · {spec.get('failed_step', 'ready')}", key)
+                self.saved.addItem(f"{spec.get('sample', spec.get('sample_name', 'Saved pair'))} · {spec.get('failed_step', 'ready')}", key)
         self.saved.currentIndexChanged.connect(self.resume_saved)
         self.body.addWidget(self.saved)
 
@@ -112,7 +112,7 @@ class PbCompositionPublishDialog(TaskDialog):
             return
         def fetch():
             return (api_list(self.client, 'fractions', sample=sample['id']),
-                    api_list(self.client, 'tims/pb-compositions', sample_id=sample['id']))
+                    api_list(self.client, 'tims/pb-ratio-revisions', sample_id=sample['id']))
         self.start(fetch, self.show_fractions)
 
     def show_fractions(self, payload):
@@ -220,7 +220,7 @@ class PbCompositionPublishDialog(TaskDialog):
         self.publish_button.setEnabled(True)
         self.retry_button.setEnabled(False)
         self.reload_button.setEnabled(False)
-        self.workspace.session.targets[spec['body']['canonical_row']['sample']] = {
+        self.workspace.session.targets[spec.get('sample', spec.get('sample_name', 'Saved pair'))] = {
             'lab_id': spec['lab_id'], 'fraction_id': spec['body']['fraction_id'], 'intent_key': key}
         self.workspace.changed.emit()
 
@@ -237,7 +237,18 @@ class PbCompositionPublishDialog(TaskDialog):
 
     def published(self, outcome):
         if 'ok' in outcome:
-            self.message.setText('Published both run summaries and composition; the revision is current.')
+            spec = self.client.reduction_journal().get(self.key)
+            pair_ic = spec.get('pair_ic')
+            if pair_ic in self.workspace.session.runs:
+                self.workspace.session.export_identities[pair_ic] = {
+                    'revision_id': outcome['ok']['revision']['revision_id'],
+                    'publication': spec['publication'],
+                    'parameters': spec['export_parameters'],
+                    'sample_name': spec['sample'],
+                    'fraction_name': spec['fraction_name'],
+                }
+                self.workspace.changed.emit()
+            self.message.setText('Published both measured runs; the Pb ratio revision is current.')
             self.publish_button.setEnabled(False)
             self.retry_button.setEnabled(False)
             self.reload_button.setEnabled(False)

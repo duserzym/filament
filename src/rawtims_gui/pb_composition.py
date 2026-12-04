@@ -1,28 +1,23 @@
-"""Pb composition workspace: explicit pairs, cycle review and publication."""
+"""Measured Pb ratios: explicit pairs, cycle review and publication."""
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
-from rawtims.pbcomp import load_spike
-from rawtims.pbcomp.combine import combine
+from rawtims.branding import APP_NAME
 from rawtims.pbcomp.dynamic import cycle_ratios
 from rawtims.pbcomp.export import export_composition
 from rawtims.pbcomp.session import (
     RUN_HEADERS,
-    TABLE1_HEADERS,
     CompositionSession,
-    composition_text,
-    result_row,
     run_row,
 )
 from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.plots import style_plot_axes
-from rawtims_gui.studio.theme import active_theme, theme_color
+from rawtims_gui.studio.theme import theme_color
 from rawtims_gui.studio.widgets import RoundedPlotWidget
 from rawtims_gui.studio.workers import FunctionWorker
 
@@ -80,12 +75,12 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self._selected_run = None
         layout = QtWidgets.QVBoxLayout(self)
         header = QtWidgets.QHBoxLayout()
-        title = QtWidgets.QLabel('Pb composition · 207Pb–204Pb double spike')
+        title = QtWidgets.QLabel('Pb composition · measured run ratios')
         header.addWidget(title, 1)
         button(header, 'Choose files…', self.choose_files)
         button(header, 'Choose folder…', self.choose_folder)
         layout.addLayout(header)
-        self.notice = QtWidgets.QLabel('Drop Phoenix 208Pb Dyn XLSX runs here. Confirm each IC / DS pair and choose a 74 spike.')
+        self.notice = QtWidgets.QLabel('Drop Phoenix 208Pb Dyn XLSX or TIMSDP runs here. Review and confirm each IC / DS pair.')
         self.notice.setWordWrap(True)
         self.notice.setMaximumHeight(72)
         self.notice.setTextFormat(QtCore.Qt.TextFormat.PlainText)
@@ -105,11 +100,11 @@ class PbCompositionWidget(QtWidgets.QWidget):
     def _build_pairs(self):
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
-        self.pair_table = table(['Aliquot', 'IC run', 'DS run', 'Confirm', 'p', 'lambda', 'Status'])
+        self.pair_table = table(['Aliquot', 'IC run', 'DS run', 'Confirm', 'Status'])
         self.pair_table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Interactive)
         self.pair_table.setColumnWidth(1, 230)
         self.pair_table.setColumnWidth(2, 230)
-        self.pair_table.setColumnWidth(6, 230)
+        self.pair_table.setColumnWidth(4, 230)
         layout.addWidget(self.pair_table, 2)
         label = QtWidgets.QLabel('Runs · role is inferred from mean 206Pb/204Pb (< 5 = DS); change it here. Unpaired runs remain visible.')
         label.setWordWrap(True)
@@ -133,7 +128,7 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self.counts.setWordWrap(False)
         layout.addLayout(row)
         layout.addWidget(self.counts)
-        hint = QtWidgets.QLabel('Click a cycle to include or exclude it. Shading: intensity filter / 2 SD rejection. Overrides and undo/redo are saved in session history.')
+        hint = QtWidgets.QLabel('Click a retained cycle to exclude or restore it. Shading: intensity filter / 2 SD rejection. Mask edits and undo/redo are saved.')
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.cycle_plots = [RoundedPlotWidget(), RoundedPlotWidget()]
@@ -148,57 +143,24 @@ class PbCompositionWidget(QtWidgets.QWidget):
     def _build_results(self):
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
-        self.result_table = table(TABLE1_HEADERS)
-        self.result_table.itemSelectionChanged.connect(self.selection_mean)
-        layout.addWidget(self.result_table, 2)
-        self.mean_label = QtWidgets.QLabel('Select rows for a multivariate weighted mean (display only).')
-        self.mean_label.setWordWrap(True)
-        layout.addWidget(self.mean_label)
-        self.ellipse_plots = [RoundedPlotWidget(), RoundedPlotWidget()]
-        row = QtWidgets.QHBoxLayout()
-        for plot in self.ellipse_plots:
-            plot.setMinimumSize(0, 120)
-            row.addWidget(plot, 1)
-        layout.addLayout(row, 2)
-        self.disclosure = QtWidgets.QToolButton()
-        self.disclosure.setText('▸ Run tables · S1 IC / S2 DS')
-        self.disclosure.setCheckable(True)
-        self.disclosure.toggled.connect(self.show_run_tables)
-        layout.addWidget(self.disclosure)
-        self.run_tables = QtWidgets.QTabWidget()
+        note = QtWidgets.QLabel(f'{APP_NAME} measures run ratios. ID-TIMS Reduction calculates the composition.')
+        note.setWordWrap(True)
+        layout.addWidget(note)
         self.summary_tables = [table(RUN_HEADERS), table(RUN_HEADERS)]
-        for name, widget in zip(('Table S1 · IC', 'Table S2 · DS'), self.summary_tables):
-            self.run_tables.addTab(widget, name)
-        self.run_tables.setMaximumHeight(190)
-        self.run_tables.hide()
-        layout.addWidget(self.run_tables)
+        for name, widget in zip(('IC · unspiked run means', 'DS · spiked run means'), self.summary_tables):
+            layout.addWidget(QtWidgets.QLabel(name))
+            layout.addWidget(widget, 1)
         row = QtWidgets.QHBoxLayout()
         button(row, 'Export Excel…', lambda: self.export('.xlsx'))
         button(row, 'Export JSON…', lambda: self.export('.json'))
         row.addStretch()
         button(row, 'Publish to upbdb…', self.publish)
         layout.addLayout(row)
-        self.tabs.addTab(page, 'Results and export')
+        self.tabs.addTab(page, 'Run means and export')
 
     def _build_settings(self):
         page = QtWidgets.QWidget()
         layout = QtWidgets.QFormLayout(page)
-        self.spike_picker = QtWidgets.QComboBox()
-        self.spike_picker.setMinimumWidth(150)
-        self.spike_picker.currentIndexChanged.connect(self.spike_changed)
-        layout.addRow('74 spike version', self.spike_picker)
-        row = QtWidgets.QHBoxLayout()
-        button(row, 'Load local registry TOML…', self.load_registry)
-        button(row, 'Fetch lab spikes from upbdb…', self.fetch_spikes)
-        layout.addRow(row)
-        self.scheme = QtWidgets.QComboBox()
-        self.scheme.addItem('Hamelin linear (2025 scheme)', 'hamelin_linear_2025')
-        self.scheme.addItem('Rudge exponential (exact)', 'rudge_exponential')
-        self.scheme.currentIndexChanged.connect(self.settings_changed)
-        layout.addRow('Uncertainty scheme', self.scheme)
-        self.legacy = QtWidgets.QCheckBox('Legacy epsilon mass (reference comparison)')
-        self.legacy.toggled.connect(self.settings_changed)
-        layout.addRow(self.legacy)
         self.intensity = QtWidgets.QDoubleSpinBox()
         self.intensity.setRange(0, 10)
         self.intensity.setDecimals(4)
@@ -212,13 +174,13 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self.outlier.setValue(2)
         self.outlier.valueChanged.connect(self.settings_changed)
         layout.addRow('Outlier threshold (SD)', self.outlier)
-        note = QtWidgets.QLabel('Both uncertainty schemes are retained in every result. Default: Hamelin linear 2025, corrected epsilon mass, intensity 0.2 and 2 SD. Local registries and saved sessions work offline.')
+        note = QtWidgets.QLabel('Default filters: relative intensity 0.2 and 2 SD. Reviewed runs and masks work offline.')
         note.setWordWrap(True)
         layout.addRow(note)
         self.tabs.addTab(page, 'Settings')
 
     def choose_files(self):
-        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, 'Phoenix Pb composition runs', '', 'Phoenix (*.xlsx *.XLSX)')
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, 'Phoenix Pb composition runs', '', 'Phoenix (*.xlsx *.XLSX *.TIMSDP *.timsdp)')
         if paths:
             self.window.open_paths(paths)
 
@@ -233,11 +195,8 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self._results_current = False
         self._import_errors = ''
         self._updating = True
-        self.scheme.setCurrentIndex(self.scheme.findData(self.session.settings['scheme']))
         self.intensity.setValue(self.session.settings['min_relative_intensity'])
         self.outlier.setValue(self.session.settings['outlier_sd'])
-        self.legacy.setChecked(self.session.settings['legacy_epsilon_mass'])
-        self.fill_spikes()
         self._updating = False
         self.refresh()
         self.recompute()
@@ -276,104 +235,43 @@ class PbCompositionWidget(QtWidgets.QWidget):
             if confirm is not None:
                 with QtCore.QSignalBlocker(confirm):
                     confirm.setChecked(pair.confirmed)
-            result, error = results.get(pair.ic, (None, None))
-            warning = error or ('⚠ p outside 0.05–0.95' if result and not .05 <= result.inversion.p <= .95 else '')
-            status = warning or ('Choose a DS run' if not pair.ds else
+            _, error = results.get(pair.ic, (None, None))
+            status = error or ('Choose a DS run' if not pair.ds else
                                  'Confirmed' if pair.confirmed else 'Confirm pairing')
-            self.pair_table.setItem(row, 6, item(status))
+            self.pair_table.setItem(row, 4, item(status))
 
     def update_notice(self):
         pairs = self.session.pairs
         if not self.session.runs:
-            text = 'Drop Phoenix 208Pb Dyn XLSX runs here. Confirm each IC / DS pair and choose a 74 spike.'
-        elif self.session.spike is None:
-            text = '⚠ No spike selected. Choose a versioned 74 spike in Settings to calculate results.'
+            text = 'Drop Phoenix 208Pb Dyn XLSX or TIMSDP runs here. Review and confirm each IC / DS pair.'
         elif not pairs:
             text = 'Review run roles and choose an IC run to create a pair.'
         elif not self._results_current:
-            text = 'Updating pair results…'
+            text = 'Updating run means…'
         elif failures := [(p, e) for p, r, e in self._results if r is None]:
             pair, error = failures[0]
             text = f'⚠ {len(failures)} pair{"s" if len(failures) != 1 else ""} failed · {pair.sample}: {error}'
         else:
             confirmed = sum(p.confirmed for p in pairs)
             if confirmed:
-                text = f'{confirmed} pair{"s" if confirmed != 1 else ""} confirmed, results ready.'
+                text = f'{confirmed} pair{"s" if confirmed != 1 else ""} confirmed, run means ready.'
                 if remaining := len(pairs) - confirmed:
                     text += f' {remaining} pair{"s" if remaining != 1 else ""} still to confirm.'
             else:
                 text = f'{len(pairs)} pair{"s" if len(pairs) != 1 else ""} ready to review. Confirm the pairing before export.'
+        if getattr(self.session, 'migration_note', ''):
+            text += ' ' + self.session.migration_note
         if self._import_errors:
             text += f' Import warnings: {self._import_errors}'
         self.notice.setText(text)
         self.notice.setToolTip(text)
 
-    def fill_spikes(self):
-        self.spike_picker.clear()
-        for spike in self.session.spikes:
-            self.spike_picker.addItem(spike['label'])
-        self.spike_picker.setCurrentIndex(self.session.spike_index)
-
-    def spike_changed(self, index):
-        if not self._updating:
-            self.session.spike_index = index
-            self.edit()
-
     def settings_changed(self, *_):
         if self._updating:
             return
-        self.session.settings.update(scheme=self.scheme.currentData(), min_relative_intensity=self.intensity.value(),
-                                     outlier_sd=self.outlier.value(), legacy_epsilon_mass=self.legacy.isChecked())
+        self.session.settings.update(min_relative_intensity=self.intensity.value(),
+                                     outlier_sd=self.outlier.value())
         self.edit()
-
-    def load_registry(self, path=None):
-        if not isinstance(path, (str, Path)):
-            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Local 74 spike registry', '', 'Registry (*.toml)')
-        if not path:
-            return
-        try:
-            with Path(path).open('rb') as handle:
-                raw = tomllib.load(handle)
-            spike = raw.get('spike', raw)
-            versions = spike.get('versions') or [spike]
-            choices = []
-            for version in versions:
-                data = {**spike, **version}
-                data.pop('versions', None)
-                parsed = load_spike(data)
-                choices.append({'label': f'{parsed.id} / {parsed.version} · local', 'data': data,
-                                'version_id': version.get('version_id'), 'content_hash': version.get('content_hash')})
-            self.session.spikes = choices
-            self.session.spike_index = len(choices) - 1
-            self._updating = True
-            self.fill_spikes()
-            self._updating = False
-            self.edit()
-        except (OSError, ValueError) as error:
-            self.notice.setText(str(error))
-
-    def fetch_spikes(self):
-        from rawtims.upbdb_pbcomp import spike_versions
-        from rawtims_gui.database_reduction import TaskDialog, connected
-        client = connected(self.window)
-        if not client:
-            return
-        lab, ok = QtWidgets.QInputDialog.getText(self, 'Lab spikes', 'Lab UUID',
-                                                text=self.window.settings.value('database/pbcomp_lab', ''))
-        if not ok or not lab.strip():
-            return
-        self.window.settings.setValue('database/pbcomp_lab', lab.strip())
-        dialog = TaskDialog(self, 'Load 74 spike versions')
-        def loaded(choices):
-            self.session.spikes = choices
-            self.session.spike_index = next((i for i, s in enumerate(choices) if s.get('current')), len(choices)-1)
-            self._updating = True
-            self.fill_spikes()
-            self._updating = False
-            self.edit()
-            dialog.accept()
-        dialog.start(lambda: spike_versions(client, lab.strip()), loaded)
-        dialog.exec()
 
     def refresh(self):
         self._updating = True
@@ -473,26 +371,9 @@ class PbCompositionWidget(QtWidgets.QWidget):
         results = [(live_pairs[pair.ic], result, error) for pair, result, error in results]
         self._results = results
         self._results_current = True
-        self.result_table.setRowCount(sum(r is not None for _, r, _ in results))
-        self._result_rows = []
-        result_row_index = 0
-        for row, (pair, result, error) in enumerate(results):
-            if row < self.pair_table.rowCount():
-                self.pair_table.setItem(row, 4, item(f'{result.inversion.p:.6g}' if result else '—'))
-                self.pair_table.setItem(row, 5, item(f'{result.inversion.lambda_:.6g}' if result else '—'))
-            if result is None:
-                continue
-            values = result_row(pair.sample, result)
-            texts = [values[0]]
-            for index in range(1, 11, 2):
-                texts.extend(composition_text(values[index], values[index + 1]))
-            texts.extend(f'{value:.8g}' for value in values[11:])
-            for column, text in enumerate(texts):
-                self.result_table.setItem(result_row_index, column, item(text))
-            self._result_rows.append((pair, result))
-            result_row_index += 1
         for role, widget in zip(('ic', 'ds'), self.summary_tables):
             runs = [r for r in self.session.runs.values() if r.role.lower() == role]
+            widget.clearContents()
             widget.setRowCount(len(runs))
             for row, run in enumerate(runs):
                 try:
@@ -502,12 +383,9 @@ class PbCompositionWidget(QtWidgets.QWidget):
                 except ValueError as error:
                     widget.setItem(row, 0, item(f'{run.data.file_name}: {error}'))
             fit_columns(widget)
-        fit_columns(self.result_table)
         self.sync_pairs()
         self.update_notice()
         self.review_run()
-        self.plot_ellipses()
-        self.selection_mean()
         self.state_changed.emit()
 
     def review_run(self, *_):
@@ -539,8 +417,7 @@ class PbCompositionWidget(QtWidgets.QWidget):
         try:
             summary = self.session.summary(run)
             accepted, intensity = summary.accepted_mask, summary.intensity_mask
-            automatic = np.zeros(n, bool)
-            automatic[intensity] = summary.outlier_mask
+            automatic = summary.outlier_mask
             self.counts.setText(f'N1 {summary.N1} · N2 {summary.N2} · N3 {summary.N3}')
         except ValueError as error:
             accepted = np.array([run.mask.get(str(c), True) for c in run.data.cycle_numbers])
@@ -548,6 +425,7 @@ class PbCompositionWidget(QtWidgets.QWidget):
             self.counts.setText(str(error))
         values = cycle_ratios(run.data, intensity)
         self._accepted = dict(zip(map(int, run.data.cycle_numbers), map(bool, accepted)))
+        self._automatic = dict(zip(map(int, run.data.cycle_numbers), map(bool, automatic)))
         for i, plot in enumerate(self.cycle_plots):
             for mask, color in ((~intensity, palette.band2sigma), (intensity & ~automatic, palette.preview)):
                 # Coalesce adjacent rejected cycles, keeping rendering bounded.
@@ -574,6 +452,10 @@ class PbCompositionWidget(QtWidgets.QWidget):
     def cycle_clicked(self, _, points, event):
         if points and self._selected_run:
             cycle = points[0].data()
+            if not self._automatic.get(cycle, False):
+                self.notice.setText('Rejected automatically. Adjust filters in Settings to retain this cycle.')
+                event.accept()
+                return
             self._selected_run.toggle(cycle, self._accepted[cycle])
             self.review_run()
             self.edit()
@@ -585,66 +467,16 @@ class PbCompositionWidget(QtWidgets.QWidget):
             self.review_run()
             self.edit()
 
-    def plot_ellipses(self):
-        palette = plot_palette()
-        accent = active_theme().accent
-        angle = np.linspace(0, 2*np.pi, 121)
-        circle = np.array([np.cos(angle), np.sin(angle)])
-        for plot, indices, labels, rho_index in zip(self.ellipse_plots, ((0, 1), (4, 5)),
-                (('206Pb/204Pb', '207Pb/204Pb'), ('207Pb/206Pb', '208Pb/206Pb')), (0, 2)):
-            plot.clear()
-            plot.setBackground(palette.background)
-            plot.setLabel('bottom', labels[0])
-            plot.setLabel('left', labels[1])
-            self.style_axes(plot)
-            for pair, result, _ in self._results:
-                if result is None:
-                    continue
-                center = result.ratios[list(indices)]
-                sigmas = result.sigma2[list(indices)] / 2
-                covariance = np.diag(sigmas**2)
-                covariance[0, 1] = covariance[1, 0] = result.rhos[rho_index] * np.prod(sigmas)
-                eig, vec = np.linalg.eigh(covariance)
-                if np.min(eig) < 0:
-                    continue
-                ellipse = center[:, None] + 2 * vec @ np.diag(np.sqrt(eig)) @ circle
-                color = accent if pair.confirmed else palette.muted
-                plot.plot(*ellipse, pen=pg.mkPen(color, width=1.5))
-                dot = pg.ScatterPlotItem([center[0]], [center[1]], size=5, brush=color, pen=pg.mkPen(None))
-                dot.setToolTip(pair.sample)
-                plot.addItem(dot)
-
     @staticmethod
     def style_axes(plot):
         style_plot_axes(plot, text_color=plot_palette().text)
         for axis in plot.getPlotItem().axes.values():
             axis['item'].enableAutoSIPrefix(False)
 
-    def selection_mean(self):
-        if not hasattr(self, '_result_rows'):
-            return
-        selected = sorted({i.row() for i in self.result_table.selectedIndexes()})
-        rows = [self._result_rows[i][1] for i in selected if i < len(self._result_rows)]
-        if not rows:
-            self.mean_label.setText('Select rows for a multivariate weighted mean (display only).')
-            return
-        try:
-            mean = combine(rows)
-            values = [f'{v} ± {s}' for v, s in (composition_text(x, 2*np.sqrt(var))
-                       for x, var in zip(mean.value, np.diag(mean.covariance)))]
-            self.mean_label.setText(f"Weighted mean of selected ({mean.n}) · " + '; '.join(values) +
-                                   f' · MSWD {mean.MSWD if mean.MSWD is not None else "—"} · relative overdispersion {mean.overdispersion_rel:.5g}')
-        except ValueError as error:
-            self.mean_label.setText(str(error))
-
-    def show_run_tables(self, visible):
-        self.run_tables.setVisible(visible)
-        self.disclosure.setText(('▾' if visible else '▸') + ' Run tables · S1 IC / S2 DS')
-
     def export(self, suffix, path=None):
         if path is None:
-            path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Export confirmed Pb compositions',
-                                                          'pb-composition' + suffix, f'Composition (*{suffix})')
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Export confirmed Pb run ratios',
+                                                          'pb-ratios' + suffix, f'Run ratios (*{suffix})')
         if path:
             try:
                 export_composition(self.session, path)

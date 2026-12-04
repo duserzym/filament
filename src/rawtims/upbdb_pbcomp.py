@@ -9,12 +9,12 @@ import json
 import re
 from pathlib import Path
 from urllib.parse import urlencode
+from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
 
 from .branding import VERSION
-from .pbcomp import load_spike
-from .pbcomp.result import ENGINE_VERSION
+from .pbcomp.wire import normalize_publication, run_payload, seal_publication
 from .readers import read_phoenix_pb_composition
 from .upbdb import DatabaseError
 from .upbdb_transfer import (
@@ -50,43 +50,6 @@ def api_list(client, endpoint, **params):
         if cursor in seen:
             raise ValueError('Repeated database pagination cursor')
         seen.add(cursor)
-
-
-def spike_versions(client, lab_id=None):
-    choices = []
-    journal = client.reduction_journal()
-    offered = set()
-    # The list endpoint has no lab_id filter. Subfractions carry ownership;
-    # public calibrations remain available alongside the selected lab's.
-    for spike in api_list(client, 'tims/spikes'):
-        if str(spike.get('spike_type')) != '74':
-            continue
-        for sub in spike['subfractions']:
-            if lab_id and sub.get('lab_id') not in (None, lab_id):
-                continue
-            for version in sub['versions']:
-                if version.get('status') == 'withdrawn':
-                    continue
-                version_id = uid(version['id'])
-                if version_id in offered:
-                    continue
-                offered.add(version_id)
-                path = 'tims/spikes/versions/' + version_id
-                key = 'pbcomp-read:' + path
-                page = client._get(path, journal.get(key))
-                journal.put(key, page)
-                detail = page['payload']
-                content_hash = detail['content_sha256']
-                if (content_hash != version['content_sha256']
-                        or not re.fullmatch('[0-9a-f]{64}', content_hash)):
-                    raise ValueError('Spike calibration changed while loading; reload spike versions')
-                data = {'spike_type': '74', 'id': detail['registry_id'],
-                        'version': str(detail['version']), 'ratios': detail['composition']['ratios']}
-                load_spike(data)  # No missing errors or inferred uncertainty.
-                choices.append({'label': f"{spike['name']} / {sub['name'] or sub['sub_id']} / {data['version']}",
-                                'data': data, 'version_id': version_id, 'content_hash': content_hash,
-                                'current': bool(detail['is_current'])})
-    return choices
 
 
 FRACTION_NAME_PATTERN = r'[a-z]{1,3}[0-9]{1,3}[a-z]?'
@@ -150,9 +113,14 @@ def create_fraction(client, payload, *, confirmed=False):
     return result
 
 
-def current_composition(client, sample_id, fraction_id):
-    return next((r for r in api_list(client, 'tims/pb-compositions', sample_id=sample_id)
+def current_ratios(client, sample_id, fraction_id):
+    return next((r for r in api_list(client, 'tims/pb-ratio-revisions', sample_id=sample_id,
+                                   fraction_id=fraction_id)
                  if r['fraction_id'] == fraction_id and r.get('is_current', True)), None)
+
+
+# Kept for saved GUI integrations; only measured ratios are read.
+current_composition = current_ratios
 
 
 def prepare_publication(client, session, pair, target):
@@ -161,21 +129,7 @@ def prepare_publication(client, session, pair, target):
     if target.get('run_kind') != 'pb_composition':
         raise ValueError('Choose a pb_composition fraction')
     result = session.result(pair)
-    for cov in (result.covariance, result.VN, result.Vu):
-        if not np.all(np.isfinite(cov)) or not np.array_equal(cov, cov.T):
-            raise ValueError('Publication requires a symmetric covariance')
-        try:
-            np.linalg.cholesky(cov)
-        except np.linalg.LinAlgError as error:
-            raise ValueError('Publication requires a positive definite covariance') from error
-    spike = session.spikes[session.spike_index]
-    version_id = uid(spike.get('version_id', ''))
-    content_hash = spike.get('content_hash')
-    if not content_hash or not re.fullmatch('[0-9a-f]{64}', content_hash):
-        raise ValueError('Choose a database spike version with its content hash before publishing')
-    data = result.to_dict()
-    evidence = {}
-    staged = {}
+    staged, runs = {}, {}
     for role, run_id in (('ic', pair.ic), ('ds', pair.ds)):
         run = session.runs[run_id]
         path = Path(run.path)
@@ -187,38 +141,28 @@ def prepare_publication(client, session, pair, target):
             raise ValueError(f'{path.name}: saved arrays differ from the original; reimport before publishing')
         destination = client.reduction_root / 'pbcomp-evidence' / run.data.sha256
         destination.parent.mkdir(parents=True, exist_ok=True)
-        # Verified snapshot survives originals moving and later offline retries.
         original = path.read_bytes()
         if sha256(original) != run.data.sha256:
             raise ValueError(f'{path.name}: original changed during staging')
         destination.write_bytes(original)
         staged[role] = {'path': str(destination), 'name': path.name, 'sha256': run.data.sha256}
-        evidence[role] = {k: data[role][k] for k in ('sha256', 'N1', 'N2', 'N3', 'mean_I208S1', 'means', 'se_pct')}
-    reported = {name: float(result.ratios[i]) for name, i in (('r76', 4), ('r86', 5), ('r46', 3))}
-    reported.update({name + '_2s': float(result.sigma2[i]) for name, i in (
-        ('r64', 0), ('r74', 1), ('r84', 2), ('r76', 4), ('r86', 5), ('r46', 3))})
-    reported.update({name: float(value) for name, value in zip(('rho64_74', 'rho64_84', 'rho76_86'), result.rhos)})
-    inv = result.inversion
-    row = {'sample': pair.sample, **dict(zip(('r64', 'r74', 'r84'), map(float, result.ratios[:3]))),
-           'reported': reported, 'p': inv.p, 'eU': inv.eU, 'eM': inv.eM}
-    body = {'fraction_id': uid(target['id']), 'parent_revision_id': target.get('expected_current_id'),
-            'method': 'ds74_double_spike', 'spike_version_id': version_id, 'spike_content_hash': content_hash,
-            'scheme': session.settings['scheme'], 'legacy_epsilon_mass': session.settings['legacy_epsilon_mass'],
-            **{k: row[k] for k in ('r64', 'r74', 'r84')}, 'cov': result.covariance.tolist(),
-            'cov_alt': (result.VN if session.settings['scheme'] == 'hamelin_linear_2025' else result.Vu).tolist(),
-            'reported': reported, 'diagnostics': {'p': inv.p, 'lambda': inv.lambda_, 'alpha': inv.alpha,
-                                               'beta': inv.beta, 'eps_u': inv.eU, 'eps_m': inv.eM},
-            'evidence': evidence, 'engine': 'rawtims.pbcomp', 'engine_version': ENGINE_VERSION,
-            'app_version': VERSION, 'canonical_row': row, 'canonical_hash': sha256(canonical_json(row)),
-            'warnings': ['Spike proportion outside 0.05–0.95'] if not .05 <= inv.p <= .95 else [], 'citation': None}
-    parameters = {**session.settings, 'spike_version_id': version_id,
-                  'masks': {role: session.runs[run_id].mask for role, run_id in (('ic', pair.ic), ('ds', pair.ds))},
-                  'history': {role: {'undo': session.runs[run_id].history, 'redo': session.runs[run_id].redo}
-                              for role, run_id in (('ic', pair.ic), ('ds', pair.ds))}}
-    spec = {'body': body, 'parameters': parameters, 'originals': staged, 'lab_id': uid(target['lab_id']),
+        # Placeholders stay local until the exact online acquisition/file is known.
+        acquisition_id = str(uuid5(NAMESPACE_URL, 'rawtims:acquisition:' + run.data.sha256 + ':' + role))
+        file_id = str(uuid5(NAMESPACE_URL, 'rawtims:file:' + run.data.sha256 + ':' + role))
+        runs[role] = run_payload(getattr(result, role), getattr(result, role + '_metadata'), acquisition_id, file_id)
+    parameters = dict(result.parameters)
+    parameters['masks'] = {role: dict(session.runs[run_id].mask) for role, run_id in (('ic', pair.ic), ('ds', pair.ds))}
+    parameters['history'] = {role: {'undo': session.runs[run_id].history, 'redo': session.runs[run_id].redo}
+                             for role, run_id in (('ic', pair.ic), ('ds', pair.ds))}
+    parameter_id = str(uuid5(NAMESPACE_URL, 'rawtims:parameters:' + canonical_json(parameters)))
+    body = seal_publication({'fraction_id': uid(target['id']),
+        'parent_revision_id': target.get('expected_current_id'), 'parameter_set_id': parameter_id,
+        'engine': 'rawtims.pbcomp', 'engine_version': result.engine_version, 'app_version': VERSION,
+        **runs, 'warnings': []})
+    spec = {'kind': 'pb-ratios/1', 'sample': pair.sample, 'pair_ic': pair.ic, 'fraction_name': target.get('name', ''), 'body': body, 'parameters': parameters,
+            'originals': staged, 'lab_id': uid(target['lab_id']),
             'expected_current_id': target.get('expected_current_id')}
     key = 'pbcomp-publication:' + sha256(canonical_json(spec))
-    # JSON roundtrip detaches all mutable GUI state from the publication intent.
     client.reduction_journal().put_if_absent(key, json.loads(canonical_json(spec)))
     return key
 
@@ -227,12 +171,15 @@ def send_publication(client, key):
     journal = client.reduction_journal()
     spec = journal.get(key)
     if not spec:
-        raise ValueError('Saved Pb composition publication not found')
+        raise ValueError('Saved Pb ratio publication not found')
+    if spec.get('kind') != 'pb-ratios/1':
+        raise ValueError('This saved composition publication is retired. Prepare measured Pb ratios again.')
     if spec.get('complete'):
         return spec['complete']
-    body = json.loads(canonical_json(spec['body']))
-    step = 'Attach IC original'
+    step = 'Validate saved Pb ratios'
     try:
+        body = json.loads(canonical_json(spec['body']))
+        normalize_publication(body)
         for role in ('ic', 'ds'):
             step = f'Attach {role.upper()} original'
             original = spec['originals'][role]
@@ -247,21 +194,29 @@ def send_publication(client, key):
                 'content_key': acquisition_content_key([{'kind': 'xls', 'sha256': original['sha256']}])}, identity=identity)
             if acquisition.get('fraction_id') != body['fraction_id'] or acquisition.get('role') != 'pb_' + role or acquisition.get('element') != 'Pb':
                 raise ValueError('Existing acquisition has a different fraction, element or role; reconcile it explicitly')
-            body['evidence'][role + '_acquisition_id'] = acquisition['id']
-        step = 'Save pbcomp parameters'
+            workbook = next((f for f in acquisition.get('files', []) if f['kind'] == 'xls' and
+                             f.get('blob_id') == blob), None)
+            if workbook is None:
+                raise ValueError('Existing acquisition does not contain the attached workbook')
+            body[role]['acquisition_id'] = uid(acquisition['id'])
+            body[role]['file_id'] = uid(workbook['id'])
+        step = 'Save Pb ratio parameters'
         text = canonical_json(spec['parameters'])
-        parameters = client._allocated_post('parameter-sets', {'lab_id': spec['lab_id'], 'schema_name': 'pbcomp',
+        parameters = client._allocated_post('parameter-sets', {'lab_id': spec['lab_id'], 'schema_name': 'rawtims.pb-ratios',
             'schema_version': '1', 'canonical_json': text, 'sha256': sha256(text)},
             sha256(canonical_json({'lab_id': spec['lab_id'], 'sha256': sha256(text)})))
-        body['parameter_set_id'] = parameters['id']
-        step = 'Save Pb composition revision'
-        revision = client._allocated_post('pb-composition-revisions', body, sha256(canonical_json(body)))
+        body['parameter_set_id'] = uid(parameters['id'])
+        spec['export_parameters'] = {k: parameters[k] for k in ('id', 'schema_name', 'schema_version', 'canonical_json', 'sha256')}
+        body = seal_publication({k: v for k, v in body.items() if k not in ('canonical_row', 'canonical_hash')})
+        step = 'Save Pb ratio revision'
+        revision = client._allocated_post('pb-ratio-revisions', body, sha256(canonical_json(body)))
         spec['revision'] = revision
+        spec['publication'] = body
         journal.put(key, spec)
-        step = 'Make Pb composition current'
+        step = 'Make Pb ratios current'
         request_key = journal.reserve('request:current:' + key)
-        response = client._reduction('POST', f"fractions/{uid(body['fraction_id'])}/pb-composition-current", payload={
-            'revision_id': revision.get('revision_id', revision.get('id')), 'canonical_hash': body['canonical_hash'],
+        response = client._reduction('POST', f"fractions/{uid(body['fraction_id'])}/pb-ratio-current", payload={
+            'revision_id': revision['revision_id'], 'canonical_hash': body['canonical_hash'],
             'expected_current_id': spec['expected_current_id'], 'idempotency_key': request_key},
             headers={'Idempotency-Key': request_key}).payload
         spec['complete'] = {'revision': revision, 'current': response}

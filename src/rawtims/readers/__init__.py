@@ -84,8 +84,9 @@ def _sniff_bytes(data: bytes) -> Sniff:
     if head.startswith('{') and 'rawtims completed cycle snapshot' in text[:4096]:
         from rawtims.completed_folder import FORMAT
         return Sniff(FORMAT)
+    from rawtims.readers.idtims_template import FORMAT as TEMPLATE
+    from rawtims.readers.idtims_template import signature as template_signature
     from rawtims.readers.processed import signature as processed_signature
-    from rawtims.readers.idtims_template import FORMAT as TEMPLATE, signature as template_signature
     processed = processed_signature(text)
     if processed:
         return Sniff(processed)
@@ -134,8 +135,9 @@ def open_run(path: str | os.PathLike[str]) -> Run:
         return read_ionvantage(path, data)
     if detected.format == FORMAT_ISOLINX_TIMSDP:
         return read_timsdp(path, data)
+    from rawtims.readers.idtims_template import FORMAT as TEMPLATE
+    from rawtims.readers.idtims_template import read_template
     from rawtims.readers.processed import FORMATS, read_processed
-    from rawtims.readers.idtims_template import FORMAT as TEMPLATE, read_template
     if detected.format in FORMATS:
         return read_processed(path, data)
     if detected.format == TEMPLATE:
@@ -147,9 +149,9 @@ def open_run(path: str | os.PathLike[str]) -> Run:
 
 
 def read_phoenix_pb_composition(path: str | os.PathLike[str]):
-    """Explicit Phoenix XLSX composition entry point; legacy dispatch is unchanged."""
-    from rawtims.readers.phoenix_xlsx import read_phoenix_xlsx
-    return read_phoenix_xlsx(path)
+    """Explicit Phoenix dynamic-intensity entry point; legacy dispatch is unchanged."""
+    from rawtims.readers.phoenix_xlsx import read_phoenix_timsdp, read_phoenix_xlsx
+    return read_phoenix_timsdp(path) if Path(path).suffix.lower() == '.timsdp' else read_phoenix_xlsx(path)
 
 
 def is_ignored(path: Path) -> bool:
