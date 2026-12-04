@@ -1,76 +1,98 @@
 # Pb composition with a 207Pb–204Pb double spike
 
 !!! abstract "In short"
-    Reduce one unspiked and one spiked Phoenix run into a composition with
-    explicit errors, masks, and provenance. The reference and exponential
-    uncertainty columns are both available for review.
+    filament measures and filters paired unspiked (IC) and double-spiked (DS)
+    Phoenix runs, then publishes their run means and masks to upbdb as a Pb
+    ratio revision (or exports them offline). ID-TIMS Reduction loads those
+    ratio revisions, confirms the DS74 spike version, runs the double-spike
+    unmixing, and publishes the Pb composition.
 
-The composition engine reduces a pair of Phoenix ATONA XLSX exports: an unspiked
-run (IC) and a run mixed with a 207Pb–204Pb double spike (DS). It reports
-206Pb/204Pb, 207Pb/204Pb, 208Pb/204Pb and four derived ratios, absolute 2 sigma
-uncertainties, correlations, and both 1 sigma covariance matrices. It runs
-offline with NumPy and openpyxl and needs neither the GUI nor a database.
+Common-Pb (DS74 double-spike) reduction follows the same split as U–Pb TIMS
+reduction (filament measured ratios → ID-TIMS Reduction results):
 
-This implementation follows the supplied 2025 reference reduction, including
-its explicitly retained numerical quirks. Synthetic tests verify the equations;
-comparison with private MATLAB runs is a separate supervisor check.
+- **filament** reads raw Phoenix ATONA XLSX exports (`CYCLES`), pairs one
+  unspiked run (IC, role `pb_ic`) with one 207Pb–204Pb double-spiked run (DS,
+  role `pb_ds`) for a `pb_composition` fraction, applies the intensity filter,
+  multi-dynamic combination, 2 SD outlier pass, and manual cycle masks, and
+  computes the six measured run ratios with 1σ `%SE`, counts (`N1`, `N2`, `N3`),
+  and mean 208Pb intensity. It performs run-level QC only—no spike selection,
+  composition unmixing, or weighted mean. It publishes both runs and original
+  workbooks to upbdb as an immutable **Pb ratio revision** (`engine="rawtims.pbcomp"`),
+  or exports them offline in `filament-pb-ratios/1` JSON.
+- **[ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)**
+  loads those Pb ratio revisions from upbdb (or filament's offline export),
+  confirms an immutable type-74 (`DS74`) spike version, runs the double-spike
+  unmixing (Hamelin linear 2025 or Rudge exponential), lets you review and
+  optionally combine results, and publishes a provenance-pinned
+  **Pb composition revision** (`engine="idtims"`). Studio, UPb Lab, UPb Mobile,
+  and ID-TIMS' measured initial Pb picker then consume that composition
+  directly.
+
+This page covers filament's measurement workflow and dynamic run reduction,
+followed by the reference unmixing and uncertainty equations implemented in
+ID-TIMS Reduction. Synthetic tests verify the equations; comparison with
+private MATLAB runs is a separate supervisor check.
 
 ## GUI walkthrough
 
 1. Choose **Mode → Pb composition**, or open a folder of Phoenix **208Pb Dyn**
-   Excel runs to enter the mode automatically. Dragging runs onto the window also
-   works. Review the inferred IC and DS roles in **Import & pairs**.
-2. In **Settings**, load a local spike registry TOML, or fetch your lab's 74 spike
-   versions from upbdb. The lab's current version is selected when identified.
-   Hamelin linear 2025, corrected epsilon mass, intensity 0.2 and 2 SD are the
-   defaults. Both uncertainty schemes remain in the full result.
-3. Review proposed pairs based on shared sample and step names. Reassign either
-   run with its dropdown and confirm each pair. Ambiguous and unpaired runs stay
-   visible. The pair row shows p, lambda and any engine error or p warning.
-4. In **Review**, choose a run and click cycles in either ratio plot to include or
-   exclude them. Shading distinguishes the intensity filter and automatic outlier
-   rejection. Mask edits recompute results and have undo/redo history.
-5. **Results & export** shows the Table 1 composition columns and two-sigma
-   ellipses. Expand the run tables for Tables S1 and S2. Select rows for a
-   multivariate weighted mean with fitted relative overdispersion; this display
-   does not replace any individual result. Export confirmed pairs to a three-sheet
-   Excel workbook or full-precision JSON. Display retains four significant
-   uncertainty figures, and exported numeric cells retain the original precision.
-6. Choose **Publish to upbdb**, search for the target sample, and choose a Pb
-   composition fraction. Creating a new fraction asks you to confirm its sample,
-   mineral, material and leach step. **Preview publication** pins both originals,
-   masks, parameters, spike version and expected current. Review the preview,
-   then **Publish and make current**. A failed step offers a saved retry; a
-   current conflict offers a reload and requires a new preview. The publication
-   dialog also lists unfinished saved publications after restarting.
+   Excel runs to enter the mode automatically. Dragging runs onto the window
+   also works. Review the inferred IC (`pb_ic`) and DS (`pb_ds`) roles in
+   **Import & pairs**.
+2. Review proposed pairs based on shared sample and step names. Reassign either
+   run with its dropdown and confirm each pair. Ambiguous and unpaired runs
+   stay visible. No DS74 spike version is selected in filament.
+3. Check run-reduction settings. Intensity threshold `0.2` and `2 SD` outlier
+   rejection are the defaults and are stored in an immutable raw-reduction
+   parameter set.
+4. In **Review**, choose an IC or DS run and click cycles in the ratio plots to
+   include or exclude them. Shading distinguishes the intensity filter,
+   automatic 2 SD outlier rejection, and manual exclusions. Mask edits
+   recompute the six run means and 1σ `%SE` and keep undo/redo history.
+5. Inspect the run-level QC tables (six measured ratios, 1σ `%SE`, `N1`/`N2`/`N3`,
+   and mean `I_208,S1` in volts). Export confirmed pairs offline as a
+   `filament-pb-ratios/1` JSON file alongside the original XLSX workbooks
+   (for example `sample.pb-ratios.json`) to hand off to ID-TIMS Reduction.
+6. Choose **Publish to upbdb**, search for the target sample, and select or
+   create a `pb_composition` fraction (lowercase fraction name). **Preview
+   publication** pins both original workbooks, explicit IC and DS acquisitions,
+   cycle masks, run means, 1σ `%SE`, raw-reduction parameters, and expected
+   current. Review the preview, then publish the immutable **Pb ratio revision**
+   and explicitly make it current. Selecting a current Pb ratio revision never
+   changes a composition's current pointer. A failed step offers a saved retry;
+   a current conflict offers a reload and requires a new preview.
+7. Open the published Pb ratio revisions—or the offline `filament-pb-ratios/1`
+   export—in [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)
+   to confirm the DS74 spike version, run the unmixing, optionally combine
+   results, and publish the Pb composition revision.
 
-Use **File → Save** and **Open Session** for the mode, pairs, settings and mask
-history. Saved intensity arrays permit offline review even after originals move.
-Publication verifies the original workbooks and requires a database spike version
-and its content hash. Once previewed, a saved retry uses its verified local copy
-of both originals.
+Use **File → Save** and **Open Session** to keep the mode, pairs, raw settings,
+and mask history offline. Saved intensity arrays permit offline review even
+after originals move. Publication verifies the original workbook SHA-256 hashes
+against the uploaded blobs; once previewed, a saved retry uses its verified
+local copy of both originals.
 
 ## Headless reduction
 
-```sh
-env -u PYTHONPATH .venv/bin/python scripts/pbcomp_reduce.py \
-  --spike spike.toml --pair S1-IC S1-DS --json S1.json
-```
+filament's measurement engine reduces each paired IC and DS workbook offline
+with NumPy and openpyxl and needs neither the GUI nor a database.
 
-Repeat `--pair IC DS` to reduce more pairs into the same JSON list.
-Use `--scheme rudge_exponential` for exponential uncertainty propagation;
-`hamelin_linear_2025` is the default. Add `--legacy-epsilon-mass` only when
-comparing epsilon factors against the reference's legacy mass. Every pair must
-succeed before the output file is atomically replaced. Errors name the failed
-pair and return a nonzero exit status.
+`rawtims.readers.read_phoenix_pb_composition(path)` is the explicit XLSX
+reader; existing U–Pb run dispatch remains unchanged. The reader requires the
+ten intensity columns of the **208Pb Dyn H1-L2** layout and ignores
+instrument-computed ratios. It records the original file name, byte SHA-256,
+analysis method, sample serial number, and cycle rows. Numeric cycle rows end
+at the first nonnumeric first cell. Missing columns and invalid intensities
+produce explicit errors.
 
-The Python entry point is `rawtims.pbcomp.reduce_pair(ic, ds, spike)`.
-`rawtims.readers.read_phoenix_pb_composition(path)` is an explicit XLSX reader;
-existing run dispatch remains unchanged. The reader requires the ten intensity
-columns of the **208Pb Dyn H1-L2** layout and ignores instrument-computed ratios.
-It records the original file name, byte SHA256, method, serial number, analysis
-file name, and cycle numbers. Numeric cycle rows end at the first nonnumeric
-first cell. Missing columns and invalid intensities produce explicit errors.
+Each reduced pair yields an IC and a DS run summary (`N1`, `N2`, `N3`,
+`mean_I208S1` in volts, the six means and 1σ `%SE`, and the three boolean
+masks `intensity`, `outlier`, and `manual` in original `CYCLES` row order).
+filament writes those records into a `filament-pb-ratios/1` offline export
+(with relative paths and SHA-256 hashes for both original workbooks) or
+publishes them to upbdb via `POST /v1/tims/reduction/pb-ratio-revisions` with
+`engine="rawtims.pbcomp"`. Double-spike unmixing, DS74 spike selection, and
+composition publication run downstream in ID-TIMS Reduction (`engine="idtims"`).
 
 ## Dynamic run reduction
 
@@ -114,10 +136,13 @@ The six run ratios, in their fixed input order, are
 
 One outlier pass retains only cycles whose 206/204 **and** 207/204 are strictly
 between their respective mean minus and plus two sample standard deviations.
-`outlier_sd` changes this multiplier. The engine then recomputes the dynamic
-expressions from the retained \(r\)-values, including \(\bar R_{86}\). It reports
-all-cycle, intensity-retained, and outlier-retained counts \(N_1,N_2,N_3\), both
-boolean masks, six means, and six 1 sigma percent standard errors:
+`outlier_sd` changes this multiplier. Any manual cycle exclusions are recorded
+in a separate `manual` mask (all `true` when none exist), and `outlier` is a
+subset of `intensity`. The engine then recomputes the dynamic expressions from
+the final retained cycles (`outlier AND manual`), including \(\bar R_{86}\). It
+reports all-cycle, intensity-retained, and final retained counts \(N_1,N_2,N_3\),
+all three boolean masks in original `CYCLES` row order, six means, and six
+1 sigma percent standard errors:
 
 \[
 \%SE=\frac{\operatorname{sd}(R)/\sqrt{N_3}}{\operatorname{mean}(R)}100.
@@ -125,9 +150,18 @@ boolean masks, six means, and six 1 sigma percent standard errors:
 
 Strict bounds are intentional. A perfectly constant rejection ratio has a
 zero-width interval and rejects every cycle. Fewer than two usable cycles is
-an error; the engine does not silently change that reference rule.
+an error; the engine does not silently change that reference rule. These run
+summaries, masks, and `mean_I208S1` (in volts) are the exact measured evidence
+that filament exports or publishes as a Pb ratio revision.
 
 ## Linear and exponential inversion
+
+!!! info "Calculated in ID-TIMS Reduction"
+    filament stops after the dynamic run reduction above. The double-spike
+    inversion, uncertainty propagation, and optional combination below run in
+    [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition),
+    which reads filament's Pb ratio revisions (or `filament-pb-ratios/1`
+    offline export) and publishes the resulting Pb composition revision.
 
 Let \(T,M,U\) be the spike, DS, and IC primary ratio vectors in the order
 206/204, 207/204, 208/204, and let \(d=(2,3,4)\). The linear law solves
@@ -189,8 +223,10 @@ Normally \(m_b=203.9730436,m_a=205.9744653\). The legacy option changes only
 
 ## Uncertainty schemes
 
-The spike and each run supply six **1 sigma** percent errors in the six-ratio
-input order. With \(e_i=\%SE_i/100\) and primary ratios \(x\), the covariance is
+ID-TIMS Reduction runs both uncertainty schemes below from filament's six run
+means and 1 sigma percent errors and the confirmed DS74 spike version. The spike
+and each run supply six **1 sigma** percent errors in the six-ratio input order.
+With \(e_i=\%SE_i/100\) and primary ratios \(x\), the covariance is
 
 \[
 V_{ii}=(e_ix_i)^2,\quad
@@ -269,17 +305,21 @@ inflation is applied during pair reduction.
 
 ## Spike registry and combination
 
+ID-TIMS Reduction selects the DS74 spike version from upbdb or its local spike
+registry and optionally combines multiple compositions before publication.
+filament does not load spike calibrations or combine compositions.
+
 A spike TOML contains `[spike]` with an `id`, `spike_type = "74"`, and one or more
 `[[spike.versions]]` entries. Each version has a `version` string and a
 `[spike.versions.ratios]` table containing all six input ratio names. Each ratio
 requires `value`, `uncertainty`, and `uncertainty_type`. The native type is
 `1sd_rel_pct`. Supported conversions are `1sd`/`2sd` and `1se`/`2se` with
 `_rel_pct`, `_rel` (fractional), or `_abs` suffixes. Missing uncertainties are
-refused. The last version is the default; `load_spike(..., version=...)` selects
-one explicitly. A dictionary with the same structure is also accepted.
+refused. The last version is the default; selecting a version explicitly pins
+its content hash.
 
-`rawtims.pbcomp.combine.combine(results, inflate=True)` combines primary ratio
-vectors using their selected-scheme covariances:
+When combining several composition results in ID-TIMS Reduction, primary ratio
+vectors are combined using their selected-scheme covariances:
 
 \[
 W_i=V_i^{-1},\quad V=(\sum W_i)^{-1},\quad
@@ -304,15 +344,15 @@ pairs.
 
 ## Retained reference quirks
 
-The operation order in the dynamic expressions, strict rejection bounds, the
-four linear derived-ratio forms, linear ratios in \(p\), normalized abundance
-quotients, and linear uncertainties attached to exponential ratios are all
-intentional compatibility choices. The optional legacy epsilon mass is a
-separate compatibility choice. They preserve parity with the supplied 2025
-reference rather than silently substituting algebraically similar expressions.
-The default epsilon mass is the corrected value. The engine makes these
-choices reviewable through parameters, linear diagnostics, masks, provenance,
-and the independent exponential covariance column.
+The operation order in the dynamic expressions and strict rejection bounds live
+in filament; the four linear derived-ratio forms, linear ratios in \(p\),
+normalized abundance quotients, linear uncertainties attached to exponential
+ratios, and the optional legacy epsilon mass live in ID-TIMS Reduction. All are
+intentional compatibility choices that preserve parity with the 2025 reference
+rather than silently substituting algebraically similar expressions. The
+default epsilon mass is the corrected value. Both apps keep these choices
+reviewable through immutable parameters, masks, source ratio hashes, linear
+diagnostics, and the independent exponential covariance column.
 
 ## References
 

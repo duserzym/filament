@@ -21,7 +21,10 @@ full-precision exports and optional versioned database publication.
 2. [Review](app.md#review): inspect signals, statistics and cycle masks.
 3. [Correct and export](app.md#correct-and-export): check parameters and hand ratios to
    [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/).
-4. For composition measurements, follow [Pb double-spike composition](pb-composition.md).
+4. For common-Pb (DS74) measurements, pair IC and DS runs and publish Pb ratio
+   revisions in [Pb double-spike composition](pb-composition.md);
+   [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)
+   calculates and publishes the composition.
 
 ## Understand the numbers
 
