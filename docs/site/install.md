@@ -2,14 +2,11 @@
 
 !!! abstract "In short"
     Download the macOS Apple silicon app, unpack it and move it to Applications.
-    The manual covers 0.6.0 development; the latest tagged release is 0.5.0.
+    The manual covers 0.7.0.
 
 ## Download
 
 Get the [latest release](https://github.com/duserzym/filament/releases/latest).
-The latest tagged archive is
-[filament 0.5.0 for macOS](https://github.com/duserzym/filament/releases/download/v0.5.0/filament-0.5.0-darwin-arm64.zip).
-A source checkout is needed for the unreleased 0.6.0 composition workflow.
 If macOS blocks the first launch, choose **System Settings → Privacy & Security → Open Anyway**.
 
 ## First launch

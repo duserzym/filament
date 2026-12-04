@@ -187,7 +187,7 @@ def test_window_update_controls_fit_1280x800(app, qt_settings_folder, theme, lay
         build_application(["updates-test"], theme_mode="light")
 
 
-@pytest.mark.parametrize("previous,show", [(None, False), ("0.3.2", True), (branding.VERSION, False), ("9.0.0", False)])
+@pytest.mark.parametrize("previous,show", [(None, False), ("0.3.2", True), ("0.6.0", True), (branding.VERSION, False), ("9.0.0", False)])
 def test_whats_new_once_after_version_change(app, tmp_path, previous, show):
     prefs = QtCore.QSettings(str(tmp_path / "updates.ini"), QtCore.QSettings.Format.IniFormat)
     prefs.setValue("updates/channel", "beta")

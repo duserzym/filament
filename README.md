@@ -20,8 +20,8 @@ and hand full-precision ratios and correlations to
 [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/). Sessions stay local;
 optional upbdb publication shares versioned results with the lab.
 
-The [manual](https://duserzym.github.io/filament/) documents **0.6.0 (unreleased)**,
-including Pb composition mode. The latest tagged release is **0.5.0**.
+The [manual](https://duserzym.github.io/filament/) documents **0.7.0**,
+including Pb composition measurement mode.
 Screenshots use the bundled synthetic ET2535 Pb acquisition.
 
 ## Features
@@ -49,7 +49,7 @@ masks or their union. Saved sessions preserve masks and reduction parameters.
 ### Export ratios and measure Pb composition
 
 Export cycle-filtered ratios through `idtims-fractions/1`, review tables and
-clipboard text. In 0.6.0, **Mode → Pb composition** pairs unspiked (IC) and
+clipboard text. In 0.7.0, **Mode → Pb composition** pairs unspiked (IC) and
 207Pb–204Pb double-spiked (DS) Phoenix runs, filters cycles, and exports
 measured run ratios (`filament-pb-ratios/1`) or publishes Pb ratio revisions to
 upbdb. [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)
@@ -66,11 +66,9 @@ double-spike unmixing, and publishes the composition. Read the
 
 Download the macOS Apple silicon ZIP from the
 [latest release](https://github.com/duserzym/filament/releases/latest), unpack it
-and move filament to Applications. The latest tagged archive is
-[filament 0.5.0](https://github.com/duserzym/filament/releases/download/v0.5.0/filament-0.5.0-darwin-arm64.zip).
+and move filament to Applications.
 If macOS blocks first launch, use **System Settings → Privacy & Security → Open Anyway**.
 The update button checks releases; the version chip opens update settings.
-A source checkout is required to try unreleased 0.6.0 features.
 
 ## Development
 

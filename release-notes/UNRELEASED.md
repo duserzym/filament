@@ -1,3 +1,0 @@
-- Common-Pb (DS74) mode now focuses on raw measurement review: pair unspiked (IC) and double-spiked (DS) Phoenix runs, edit cycle masks, and check run-level QC.
-- Publish paired IC and DS run means, 1σ %SE, masks, and original workbooks to upbdb as immutable Pb ratio revisions, or export them offline (`filament-pb-ratios/1`).
-- Double-spike unmixing, DS74 spike selection, combination, and composition publication move to ID-TIMS Reduction, mirroring the U-Pb TIMS workflow.
