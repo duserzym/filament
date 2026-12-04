@@ -1,0 +1,231 @@
+{
+  "fraction_id": "00000000-0000-0000-0000-000000000005",
+  "parameter_set_id": "00000000-0000-0000-0000-000000000006",
+  "engine": "rawtims.pbcomp",
+  "engine_version": "pb-ratios-1",
+  "app_version": "0.7.0",
+  "ic": {
+    "acquisition_id": "00000000-0000-0000-0000-000000000001",
+    "file_id": "00000000-0000-0000-0000-000000000002",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sample_serial_number": "Synthetic",
+    "analysis_method": "Synthetic",
+    "N1": 6,
+    "N2": 5,
+    "N3": 3,
+    "mean_I208S1": 1.0,
+    "means": {
+      "206Pb/204Pb": 17.5,
+      "207Pb/204Pb": 15.5,
+      "208Pb/204Pb": 37.5,
+      "206Pb/208Pb": 0.4666666666666667,
+      "207Pb/208Pb": 0.41333333333333333,
+      "206Pb/207Pb": 1.1290322580645162
+    },
+    "se_pct": {
+      "206Pb/204Pb": 0.1,
+      "207Pb/204Pb": 0.1,
+      "208Pb/204Pb": 0.1,
+      "206Pb/208Pb": 0.1,
+      "207Pb/208Pb": 0.1,
+      "206Pb/207Pb": 0.1
+    },
+    "masks": {
+      "intensity": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outlier": [
+        false,
+        false,
+        true,
+        true,
+        true,
+        true
+      ],
+      "manual": [
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+      ]
+    }
+  },
+  "ds": {
+    "acquisition_id": "00000000-0000-0000-0000-000000000003",
+    "file_id": "00000000-0000-0000-0000-000000000004",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sample_serial_number": "Synthetic",
+    "analysis_method": "Synthetic",
+    "N1": 6,
+    "N2": 5,
+    "N3": 3,
+    "mean_I208S1": 1.0,
+    "means": {
+      "206Pb/204Pb": 17.5,
+      "207Pb/204Pb": 15.5,
+      "208Pb/204Pb": 37.5,
+      "206Pb/208Pb": 0.4666666666666667,
+      "207Pb/208Pb": 0.41333333333333333,
+      "206Pb/207Pb": 1.1290322580645162
+    },
+    "se_pct": {
+      "206Pb/204Pb": 0.1,
+      "207Pb/204Pb": 0.1,
+      "208Pb/204Pb": 0.1,
+      "206Pb/208Pb": 0.1,
+      "207Pb/208Pb": 0.1,
+      "206Pb/207Pb": 0.1
+    },
+    "masks": {
+      "intensity": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outlier": [
+        false,
+        false,
+        true,
+        true,
+        true,
+        true
+      ],
+      "manual": [
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+      ]
+    }
+  },
+  "canonical_row": {
+    "fraction_id": "00000000-0000-0000-0000-000000000005",
+    "parameter_set_id": "00000000-0000-0000-0000-000000000006",
+    "engine": "rawtims.pbcomp",
+    "engine_version": "pb-ratios-1",
+    "app_version": "0.7.0",
+    "ic": {
+      "acquisition_id": "00000000-0000-0000-0000-000000000001",
+      "file_id": "00000000-0000-0000-0000-000000000002",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sample_serial_number": "Synthetic",
+      "analysis_method": "Synthetic",
+      "N1": 6,
+      "N2": 5,
+      "N3": 3,
+      "mean_I208S1": 1.0,
+      "means": {
+        "206Pb/204Pb": 17.5,
+        "207Pb/204Pb": 15.5,
+        "208Pb/204Pb": 37.5,
+        "206Pb/208Pb": 0.4666666666666667,
+        "207Pb/208Pb": 0.41333333333333333,
+        "206Pb/207Pb": 1.1290322580645162
+      },
+      "se_pct": {
+        "206Pb/204Pb": 0.1,
+        "207Pb/204Pb": 0.1,
+        "208Pb/204Pb": 0.1,
+        "206Pb/208Pb": 0.1,
+        "207Pb/208Pb": 0.1,
+        "206Pb/207Pb": 0.1
+      },
+      "masks": {
+        "intensity": [
+          false,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "outlier": [
+          false,
+          false,
+          true,
+          true,
+          true,
+          true
+        ],
+        "manual": [
+          true,
+          true,
+          false,
+          true,
+          true,
+          true
+        ]
+      }
+    },
+    "ds": {
+      "acquisition_id": "00000000-0000-0000-0000-000000000003",
+      "file_id": "00000000-0000-0000-0000-000000000004",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sample_serial_number": "Synthetic",
+      "analysis_method": "Synthetic",
+      "N1": 6,
+      "N2": 5,
+      "N3": 3,
+      "mean_I208S1": 1.0,
+      "means": {
+        "206Pb/204Pb": 17.5,
+        "207Pb/204Pb": 15.5,
+        "208Pb/204Pb": 37.5,
+        "206Pb/208Pb": 0.4666666666666667,
+        "207Pb/208Pb": 0.41333333333333333,
+        "206Pb/207Pb": 1.1290322580645162
+      },
+      "se_pct": {
+        "206Pb/204Pb": 0.1,
+        "207Pb/204Pb": 0.1,
+        "208Pb/204Pb": 0.1,
+        "206Pb/208Pb": 0.1,
+        "207Pb/208Pb": 0.1,
+        "206Pb/207Pb": 0.1
+      },
+      "masks": {
+        "intensity": [
+          false,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "outlier": [
+          false,
+          false,
+          true,
+          true,
+          true,
+          true
+        ],
+        "manual": [
+          true,
+          true,
+          false,
+          true,
+          true,
+          true
+        ]
+      }
+    },
+    "parent_revision_id": null,
+    "warnings": []
+  },
+  "canonical_hash": "24e66733c3e980a4b85faf24754089d73c914109d1db1adb7bde5f57f2179f33",
+  "parent_revision_id": null,
+  "warnings": []
+}

@@ -60,6 +60,7 @@ def test_live_pb_ratio_round_trip(tmp_path, request):
     pair = session.pairs[0]
     assert pair.ds and not pair.confirmed
     pair.confirmed = True
+    session.runs[pair.ic].toggle(1, False, automatic=False)
     local = session.result(pair)
     key = prepare_publication(client, session, pair, {**target, 'expected_current_id': None})
     outcome = send_publication(client, key)
@@ -74,8 +75,11 @@ def test_live_pb_ratio_round_trip(tmp_path, request):
         summary = getattr(local, role)
         assert detail[role]['means'] == summary.to_dict()['means']
         assert detail[role]['se_pct'] == summary.to_dict()['se_pct']
-        assert detail[role]['N3'] == sum(a and b for a, b in zip(
-            detail[role]['masks']['outlier'], detail[role]['masks']['manual'], strict=True))
+        assert detail[role]['N3'] == sum((a and b) or f for a, b, f in zip(
+            detail[role]['masks']['outlier'], detail[role]['masks']['manual'],
+            detail[role]['masks'].get('forced', [False]*summary.N1), strict=True))
+        if role == 'ic':
+            assert detail[role]['masks']['forced'][0] is True
         file = detail['files'][role]
         original = client.download_blob({**file, 'sha256': file['blob_sha256']})
         from rawtims.upbdb_transfer import file_digest

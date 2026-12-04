@@ -694,6 +694,8 @@ def test_measured_publication_roles_masks_hashes_and_replay(setup):
     summary = session.summary(run)
     cycle = next(int(c) for c, keep in zip(run.data.cycle_numbers, summary.accepted_mask, strict=True) if keep)
     run.toggle(cycle, True)
+    run.toggle(1, False, automatic=False)
+    run.toggle(3, False, automatic=False)
     key = prepare_publication(client, session, pair, server.pb_fraction)
     outcome = send_publication(client, key)
     assert len(server.acquisitions) == 2 and len(server.pb_ratios) == 1
@@ -702,8 +704,11 @@ def test_measured_publication_roles_masks_hashes_and_replay(setup):
     for role in ('ic', 'ds'):
         assert stored[role]['means'] == getattr(local, role).to_dict()['means']
         assert stored[role]['se_pct'] == getattr(local, role).to_dict()['se_pct']
-        assert stored[role]['N3'] == sum(a and b for a, b in zip(
-            stored[role]['masks']['outlier'], stored[role]['masks']['manual'], strict=True))
+        assert stored[role]['N3'] == sum((a and b) or f for a, b, f in zip(
+            stored[role]['masks']['outlier'], stored[role]['masks']['manual'],
+            stored[role]['masks'].get('forced', [False]*getattr(local, role).N1), strict=True))
+        if role == 'ic':
+            assert [i for i, force in enumerate(stored[role]['masks']['forced']) if force] == [0, 2]
         assert server.acquisitions[stored[role]['acquisition_id']]['role'] == 'pb_' + role
     assert stored['canonical_hash'] == sha256(canonical_json(stored['canonical_row']))
     assert set(stored['canonical_row']) == set(stored) - {'canonical_hash', 'canonical_row', 'revision_id'}
@@ -767,6 +772,20 @@ def _invalid_bodies(body):
         else:
             bad['ds']['file_id'] = bad['ic']['file_id']
         cases.append(bad)
+    for value in (None, [], [False]*body['ic']['N1']+[False],
+                  [0]*body['ic']['N1'], [False]*(body['ic']['N1']-1)+['true']):
+        bad = deepcopy(body)
+        bad['ic']['masks']['forced'] = value
+        cases.append(bad)
+    for fault in ('accepted', 'excluded', 'counts'):
+        bad = deepcopy(body)
+        masks = bad['ic']['masks']
+        masks['forced'] = [False]*bad['ic']['N1']
+        index = next(i for i, keep in enumerate(masks['outlier']) if keep) if fault == 'accepted' else 0
+        masks['forced'][index] = True
+        if fault == 'excluded':
+            masks['manual'][index] = False
+        cases.append(bad)
     return cases
 
 
@@ -806,7 +825,14 @@ def test_server_schema_parity_with_real_upbdb(setup):
     integer['ic']['mean_I208S1'] = 1
     integer['canonical_row']['ic']['mean_I208S1'] = 1.0
     integer['canonical_hash'] = sha256(canonical_json(integer['canonical_row']))
-    cases = [valid, integer, *_invalid_bodies(valid)]
+    from rawtims.pbcomp.wire import seal_publication
+    forced = deepcopy(valid)
+    forced['ic']['masks']['forced'] = [True]+[False]*(valid['ic']['N1']-1)
+    forced['ic']['N3'] += 1
+    forced = seal_publication({k: v for k, v in forced.items() if k not in ('canonical_row', 'canonical_hash')})
+    all_false = deepcopy(valid)
+    all_false['ic']['masks']['forced'] = [False]*valid['ic']['N1']
+    cases = [valid, integer, forced, all_false, *_invalid_bodies(valid)]
     script = '''import json, sys
 from pydantic import ValidationError
 source = open(sys.argv[1]).read().replace('from ninja import Schema', 'from pydantic import BaseModel as Schema')
@@ -1064,3 +1090,22 @@ def test_ratio_cursor_is_signed_scoped_and_etag_revalidates(setup):
         with pytest.raises(DatabaseError) as error:
             client._request('GET', 'tims/pb-ratio-revisions?' + urlencode(params))
         assert error.value.status == 400 and error.value.code == 'bad_cursor'
+
+
+def test_legacy_and_all_false_forced_canonical_bytes_are_unchanged():
+    from pathlib import Path
+
+    from rawtims.pbcomp.wire import normalize_publication, seal_publication
+    body = json.loads((Path(__file__).parent/'data/pbcomp-pre-forced-publication.json').read_text())
+    expected_hash = '24e66733c3e980a4b85faf24754089d73c914109d1db1adb7bde5f57f2179f33'
+    original = canonical_json(body['canonical_row'])
+    assert body['canonical_hash'] == expected_hash == sha256(original)
+    assert canonical_json(normalize_publication(body)['canonical_row']) == original
+    all_false = deepcopy(body)
+    for role in ('ic', 'ds'):
+        all_false[role]['masks']['forced'] = [False]*all_false[role]['N1']
+    normalized = normalize_publication(all_false)
+    assert normalized == body
+    resealed = seal_publication({k: v for k, v in all_false.items() if k not in ('canonical_row', 'canonical_hash')})
+    assert resealed['canonical_hash'] == expected_hash
+    assert canonical_json(resealed['canonical_row']) == original

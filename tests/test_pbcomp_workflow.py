@@ -103,8 +103,10 @@ def test_masks_measured_result_and_portable_history(tmp_path):
     before = session.result(pair)
     run = session.runs[pair.ic]
     assert not before.ic.accepted_mask[0]
-    run.toggle(1, False)  # A manual allow cannot restore an automatic rejection.
-    assert not session.result(pair).ic.accepted_mask[0]
+    run.toggle(1, False, automatic=False)
+    assert session.result(pair).ic.accepted_mask[0]
+    assert session.result(pair).ic.forced_mask[0]
+    run.undo_edit()
     run.toggle(8, True)
     after = session.result(pair)
     assert not after.ic.accepted_mask[7]
@@ -169,7 +171,7 @@ def test_legacy_compositions_are_ignored_and_filters_preserved(tmp_path):
     restored = CompositionSession.from_dict(saved)
     assert restored.migration_note.startswith('Stored compositions ignored')
     assert restored.settings == saved['settings'] and restored.pairs[0].confirmed
-    assert restored.to_dict() == {key: (2 if key == 'version' else value)
+    assert restored.to_dict() == {key: (3 if key == 'version' else value)
                                   for key, value in saved.items() if key != 'results'}
     assert restored.spike.id == 'TEST-DS74' and restored.spike.version == 'test-1'
     assert restored.result(restored.pairs[0]).to_dict().keys() == {'ic', 'ds', 'parameters', 'engine_version'}
@@ -248,3 +250,121 @@ def test_excel_labels_remain_text(tmp_path):
     assert book['Table S1 IC']['A2'].value == '=1+1'
     assert book['Table S1 IC']['A2'].data_type == 's'
     book.close()
+
+
+@pytest.mark.parametrize('version,restored', [(1, True), (2, False)])
+def test_saved_legacy_includes_restore_only_v060_overrides(tmp_path, version, restored):
+    session = session_pair(tmp_path)
+    pair = session.pairs[0]
+    run = session.runs[pair.ic]
+    baseline = session.result(pair).ic
+    run.toggle(1, False)  # Old include=True; only 0.6 treated it as an override.
+    saved = session.to_dict()
+    saved['version'] = version
+    for record in saved['runs']:
+        record.pop('forced')
+    reopened = CompositionSession.from_dict(saved)
+    result = reopened.result(reopened.pairs[0]).ic
+    migrated = reopened.runs[pair.ic]
+    assert bool(result.forced_mask[0]) is restored
+    assert result.N3 == baseline.N3 + int(restored)
+    assert migrated.mask == run.mask
+    if restored:
+        assert 'restored as forced' in reopened.migration_note
+    else:
+        assert_allclose(result.means, baseline.means, rtol=0, atol=0)
+        assert migrated.history == run.history
+    migrated.undo_edit()
+    assert not reopened.result(reopened.pairs[0]).ic.forced_mask.any()
+    migrated.undo_edit(True)
+    assert bool(reopened.result(reopened.pairs[0]).ic.forced_mask[0]) is restored
+    again = CompositionSession.from_dict(json.loads(json.dumps(reopened.to_dict())))
+    assert_allclose(again.result(again.pairs[0]).ic.means, result.means, rtol=0, atol=0)
+
+
+def test_forced_history_export_and_clearing_are_consistent(tmp_path):
+    session = session_pair(tmp_path)
+    pair = session.pairs[0]
+    run = session.runs[pair.ic]
+    for cycle in (1, 3):
+        run.toggle(cycle, False, automatic=False)
+    before = session.result(pair).ic
+    assert before.N3 == 38 and before.forced_mask.sum() == 2
+    exported = json.loads(export_composition(session, tmp_path/'forced.json').read_text())
+    record = exported['records'][0]
+    masks = record['publication']['ic']['masks']
+    assert masks['forced'] == before.forced_mask.tolist()
+    assert record['publication']['ic']['N3'] == 38
+    parameters = json.loads(record['parameters']['canonical_json'])
+    assert parameters['forced']['ic'] == {'1': True, '3': True}
+    assert parameters['history']['ic']['undo'][-1]['after_forced'] is True
+    run.toggle(3, True, automatic=False)
+    result = session.result(pair).ic
+    assert not result.forced_mask[2] and not result.manual_mask[2]
+    run.undo_edit()
+    assert_allclose(session.result(pair).ic.means, before.means, rtol=0, atol=0)
+    run.undo_edit(True)
+    reopened = CompositionSession.from_dict(json.loads(json.dumps(session.to_dict())))
+    assert_allclose(reopened.result(reopened.pairs[0]).ic.means, result.means, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('cycle,manual,include', [(8, True, True), (1, False, True),
+                                                 (999, True, True), (1, True, 1)])
+def test_saved_forced_masks_refuse_invalid_state(tmp_path, cycle, manual, include):
+    session = session_pair(tmp_path)
+    saved = session.to_dict()
+    record = next(r for r in saved['runs'] if r['id'] == session.pairs[0].ic)
+    record['forced'] = {str(cycle): include}
+    record['mask'] = {str(cycle): manual}
+    with pytest.raises(ValueError):
+        CompositionSession.from_dict(saved)
+
+
+def test_wider_filters_clear_redundant_forces_and_keep_session_history_portable(tmp_path):
+    session = session_pair(tmp_path)
+    pair = session.pairs[0]
+    run = session.runs[pair.ic]
+    run.toggle(3, False, automatic=False)
+    assert session.summary(run).forced_mask[2]
+    history = json.loads(json.dumps(run.history))
+    session.set_filters(min_relative_intensity=.2, outlier_sd=5.)
+    assert not run.forced and session.summary(run).accepted_mask[2]
+    assert run.history == history  # The original explicit analyst choice stays logged.
+    for redo in (False, True):
+        session.undo_mask(run, redo)
+        assert not run.forced and session.summary(run).accepted_mask[2]
+    reopened = CompositionSession.from_dict(json.loads(json.dumps(session.to_dict())))
+    assert_allclose(reopened.result(reopened.pairs[0]).ic.means, session.result(pair).ic.means,
+                    rtol=0, atol=0)
+    session.set_filters(min_relative_intensity=.2, outlier_sd=2.)
+    assert not session.summary(run).accepted_mask[2]
+
+
+def test_failed_filter_settings_with_forced_cycles_reopen_for_correction(tmp_path):
+    session = session_pair(tmp_path)
+    pair = session.pairs[0]
+    run = session.runs[pair.ic]
+    run.toggle(3, False, automatic=False)
+    session.set_filters(min_relative_intensity=100., outlier_sd=2.)
+    with pytest.raises(ValueError, match='intensity filter'):
+        session.summary(run)
+    reopened = CompositionSession.from_dict(json.loads(json.dumps(session.to_dict())))
+    reopened.set_filters(min_relative_intensity=.2, outlier_sd=2.)
+    assert reopened.summary(reopened.runs[pair.ic]).forced_mask[2]
+
+
+def test_failed_legacy_v060_session_restores_override_intent_for_correction(tmp_path):
+    session = session_pair(tmp_path)
+    pair = session.pairs[0]
+    run = session.runs[pair.ic]
+    run.toggle(3, False)
+    saved = session.to_dict()
+    saved['version'] = 1
+    saved['settings']['min_relative_intensity'] = 100.
+    reopened = CompositionSession.from_dict(json.loads(json.dumps(saved)))
+    reopened.set_filters(min_relative_intensity=.2, outlier_sd=2.)
+    assert reopened.summary(reopened.runs[pair.ic]).forced_mask[2]
+    reopened.undo_mask(reopened.runs[pair.ic])
+    assert not reopened.summary(reopened.runs[pair.ic]).forced_mask[2]
+    reopened.undo_mask(reopened.runs[pair.ic], True)
+    assert reopened.summary(reopened.runs[pair.ic]).forced_mask[2]

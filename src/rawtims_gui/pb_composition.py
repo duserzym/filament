@@ -8,7 +8,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
 from rawtims.branding import APP_NAME
-from rawtims.pbcomp.dynamic import cycle_ratios
+from rawtims.pbcomp.dynamic import automatic_masks, cycle_ratios
 from rawtims.pbcomp.export import export_composition
 from rawtims.pbcomp.session import (
     RUN_HEADERS,
@@ -128,7 +128,7 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self.counts.setWordWrap(False)
         layout.addLayout(row)
         layout.addWidget(self.counts)
-        hint = QtWidgets.QLabel('Click a retained cycle to exclude or restore it. Shading: intensity filter / 2 SD rejection. Mask edits and undo/redo are saved.')
+        hint = QtWidgets.QLabel('Click a cycle to exclude or re-include it. Diamonds mark forced includes. Shading: intensity / 2 SD rejection. Edits and undo/redo are saved.')
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.cycle_plots = [RoundedPlotWidget(), RoundedPlotWidget()]
@@ -269,8 +269,9 @@ class PbCompositionWidget(QtWidgets.QWidget):
     def settings_changed(self, *_):
         if self._updating:
             return
-        self.session.settings.update(min_relative_intensity=self.intensity.value(),
-                                     outlier_sd=self.outlier.value())
+        self.session.set_filters(min_relative_intensity=self.intensity.value(),
+                                 outlier_sd=self.outlier.value())
+        self.review_run()
         self.edit()
 
     def refresh(self):
@@ -405,6 +406,8 @@ class PbCompositionWidget(QtWidgets.QWidget):
             legend.clear()
             legend.setBrush(pg.mkBrush(palette.background))
             legend.setLabelTextColor(palette.text)
+            legend.addItem(pg.ScatterPlotItem([], [], symbol='d', size=9,
+                           brush=pg.mkBrush(palette.included), pen=pg.mkPen(palette.text)), 'Forced include')
             for color, name in ((palette.band2sigma, 'Intensity filter'), (palette.preview, '2 SD rejection')):
                 brush = theme_color(color)
                 brush.setAlpha(65)
@@ -418,10 +421,20 @@ class PbCompositionWidget(QtWidgets.QWidget):
             summary = self.session.summary(run)
             accepted, intensity = summary.accepted_mask, summary.intensity_mask
             automatic = summary.outlier_mask
-            self.counts.setText(f'N1 {summary.N1} · N2 {summary.N2} · N3 {summary.N3}')
+            forced = summary.forced_mask
+            self.counts.setText(f'N1 {summary.N1} · N2 {summary.N2} · N3 {summary.N3}' +
+                                (f' · {int(np.sum(forced))} re-included' if np.any(forced) else ''))
         except ValueError as error:
-            accepted = np.array([run.mask.get(str(c), True) for c in run.data.cycle_numbers])
-            intensity, automatic = np.ones(n, bool), np.ones(n, bool)
+            # Keep rejected points editable even when fewer than two are left:
+            # two explicit includes can rescue a strict zero-width 2SD pass.
+            try:
+                intensity, automatic = automatic_masks(run.data, **{k: self.session.settings[k] for k in
+                                                        ('min_relative_intensity', 'outlier_sd')})
+            except ValueError:
+                intensity, automatic = np.ones(n, bool), np.ones(n, bool)
+            manual = np.array([run.mask.get(str(c), True) for c in run.data.cycle_numbers])
+            forced = np.array([run.forced.get(str(c), False) for c in run.data.cycle_numbers])
+            accepted = (automatic & manual) | forced
             self.counts.setText(str(error))
         values = cycle_ratios(run.data, intensity)
         self._accepted = dict(zip(map(int, run.data.cycle_numbers), map(bool, accepted)))
@@ -441,8 +454,10 @@ class PbCompositionWidget(QtWidgets.QWidget):
                         region.setZValue(-5)
                         plot.addItem(region)
             scatter = pg.ScatterPlotItem([{'pos': (int(cycle), float(value)), 'data': int(cycle),
-                'brush': pg.mkBrush(palette.included if keep else palette.excluded), 'pen': pg.mkPen(None), 'size': 7}
-                for cycle, value, keep in zip(run.data.cycle_numbers, values[i], accepted) if np.isfinite(value)])
+                'brush': pg.mkBrush(palette.included if keep else palette.excluded),
+                'symbol': 'd' if force else 'o', 'pen': pg.mkPen(palette.text) if force else pg.mkPen(None),
+                'size': 10 if force else 7}
+                for cycle, value, keep, force in zip(run.data.cycle_numbers, values[i], accepted, forced) if np.isfinite(value)])
             scatter.sigClicked.connect(self.cycle_clicked)
             plot.addItem(scatter)
         last = run.history[-1] if run.history else None
@@ -452,18 +467,14 @@ class PbCompositionWidget(QtWidgets.QWidget):
     def cycle_clicked(self, _, points, event):
         if points and self._selected_run:
             cycle = points[0].data()
-            if not self._automatic.get(cycle, False):
-                self.notice.setText('Rejected automatically. Adjust filters in Settings to retain this cycle.')
-                event.accept()
-                return
-            self._selected_run.toggle(cycle, self._accepted[cycle])
+            self._selected_run.toggle(cycle, self._accepted[cycle], automatic=self._automatic.get(cycle, False))
             self.review_run()
             self.edit()
             event.accept()
 
     def undo_mask(self, redo=False):
         if self._selected_run:
-            self._selected_run.undo_edit(redo)
+            self.session.undo_mask(self._selected_run, redo)
             self.review_run()
             self.edit()
 

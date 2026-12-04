@@ -78,13 +78,18 @@ def normalize_run(value):
     for key in ('means', 'se_pct'):
         row[key] = {k: _float(v, positive=key == 'means') for k, v in
                     _object(row[key], INPUT_RATIOS).items()}
-    masks = row['masks'] = _object(row['masks'], ('intensity', 'outlier', 'manual'))
+    masks = row['masks'] = _object(row['masks'], ('intensity', 'outlier', 'manual'), ('forced',))
     for mask in masks.values():
         if not isinstance(mask, list) or len(mask) != row['N1'] or any(type(v) is not bool for v in mask):
             raise WireError('Each mask must have N1 entries in original cycle order.')
     if any(b and not a for a, b in zip(masks['intensity'], masks['outlier'], strict=True)):
         raise WireError('Outlier mask must be a subset of the intensity mask.')
-    if row['N2'] != sum(masks['intensity']) or row['N3'] != sum(a and b for a, b in zip(masks['outlier'], masks['manual'], strict=True)):
+    forced = masks.get('forced', [False]*row['N1'])
+    if any(f and (o or not m) for o, m, f in zip(masks['outlier'], masks['manual'], forced, strict=True)):
+        raise WireError('Forced includes require automatically rejected, manually allowed cycles.')
+    if not any(forced):
+        masks.pop('forced', None)
+    if row['N2'] != sum(masks['intensity']) or row['N3'] != sum((a and b) or f for a, b, f in zip(masks['outlier'], masks['manual'], forced, strict=True)):
         raise WireError('N2/N3 differ from the intensity/final included cycle masks.')
     return row
 
@@ -145,7 +150,8 @@ def run_payload(summary, metadata, acquisition_id, file_id, manual_mask=None):
         **{k: getattr(summary, k) for k in ('N1', 'N2', 'N3', 'mean_I208S1')},
         'means': dict(zip(INPUT_RATIOS, map(float, summary.means))),
         'se_pct': dict(zip(INPUT_RATIOS, map(float, summary.se_pct))),
-        'masks': {'intensity': intensity, 'outlier': outlier, 'manual': manual_mask}})
+        'masks': {'intensity': intensity, 'outlier': outlier, 'manual': manual_mask,
+                  **({'forced': summary.forced_mask.tolist()} if hasattr(summary, 'forced_mask') else {})}})
 
 
 def normalize_current(value):

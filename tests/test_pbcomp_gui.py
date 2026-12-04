@@ -68,9 +68,9 @@ def test_mode_geometry_review_and_measured_run_tables(window, tmp_path, size, th
             assert axis.label.isVisible()
         assert all(not entry['item'].autoSIPrefix for entry in plot.getPlotItem().axes.values())
     for plot in panel.cycle_plots:
-        assert [label.text for _, label in plot.getPlotItem().legend.items] == ['Intensity filter', '2 SD rejection']
+        assert [label.text for _, label in plot.getPlotItem().legend.items] == ['Forced include', 'Intensity filter', '2 SD rejection']
         samples = [sample.item for sample, _ in plot.getPlotItem().legend.items]
-        assert samples[0].opts['brush'].color() != samples[1].opts['brush'].color()
+        assert samples[1].opts['brush'].color() != samples[2].opts['brush'].color()
     for index in range(panel.tabs.count()):
         panel.tabs.setCurrentIndex(index)
         QtWidgets.QApplication.processEvents()
@@ -94,7 +94,7 @@ def test_mode_geometry_review_and_measured_run_tables(window, tmp_path, size, th
     run = panel._selected_run
     cycle = 8
     accepted = panel._accepted[cycle]
-    point = type('Point', (), {'data': lambda self: cycle})()
+    point = type('Point', (), {'data': lambda self, cycle=cycle: cycle})()
     event = type('Event', (), {'accept': lambda self: None})()
     panel.cycle_clicked(None, [point], event)
     assert run.mask[str(cycle)] is not accepted
@@ -312,18 +312,35 @@ def test_legacy_session_note_and_failed_run_clears_old_values(window, tmp_path):
     assert panel.summary_tables[1].item(0, 5) is not None
 
 
-def test_automatic_rejection_guidance_preserves_mask_history(window, tmp_path):
+def test_rejected_cycle_click_forces_include_with_visual_history_and_undo(window, tmp_path):
+    import pyqtgraph as pg
     window.set_reduction_mode('pb_composition')
     panel = window.pb_composition
     panel.restore(session_pair(tmp_path).to_dict())
     panel.recompute(synchronous=True)
-    cycle = next(c for c, keep in panel._automatic.items() if not keep)
-    before = list(panel._selected_run.history)
-    point = type('Point', (), {'data': lambda self: cycle})()
-    event = type('Event', (), {'accept': lambda self: None})()
+    run = panel._selected_run
+    initial = panel.session.summary(run)
+    for cycle in (1, 3):  # Intensity rejection and 2SD rejection.
+        assert not panel._automatic[cycle]
+        point = type('Point', (), {'data': lambda self, cycle=cycle: cycle})()
+        event = type('Event', (), {'accept': lambda self: None})()
+        panel.cycle_clicked(None, [point], event)
+        assert panel._accepted[cycle]
+        assert run.history[-1]['after_forced'] is True
+    assert panel.session.summary(run).N3 == initial.N3 + 2
+    assert '2 re-included' in panel.counts.text()
+    for plot in panel.cycle_plots:
+        scatter = next(i for i in plot.getPlotItem().items if isinstance(i, pg.ScatterPlotItem)
+                       and len(i.points()) == initial.N1)
+        forced_points = [point for point in scatter.points() if point.data() in (1, 3)]
+        assert all(point.symbol() == 'd' and point.size() == 10 for point in forced_points)
+    window.undo()
+    assert panel.session.summary(run).forced_mask.sum() == 1
+    window.redo()
+    assert panel.session.summary(run).forced_mask.sum() == 2
     panel.cycle_clicked(None, [point], event)
-    assert panel._selected_run.history == before
-    assert 'Adjust filters in Settings' in panel.notice.text()
+    assert not panel._accepted[3] and not run.forced.get('3', False)
+    assert run.history[-1]['after_forced'] is False
 
 
 def test_dynamic_timsdp_routes_to_pb_and_ordinary_timsdp_stays_idtims(window, tmp_path):
@@ -375,3 +392,38 @@ def test_published_ratios_remain_pinned_when_exported_offline(window, tmp_path):
     assert record['revision_id'] == saved['revision_id']
     assert record['publication'] == saved['publication']
     dialog.close()
+
+
+def test_reinclude_can_rescue_insufficient_automatic_set(window, tmp_path):
+    window.set_reduction_mode('pb_composition')
+    panel = window.pb_composition
+    panel.restore(session_pair(tmp_path).to_dict())
+    panel.session.settings['outlier_sd'] = 1e-9
+    panel.review_run()
+    assert not any(panel._automatic.values())
+    assert 'fewer than two' in panel.counts.text()
+    for cycle in (8, 9):
+        point = type('Point', (), {'data': lambda self, cycle=cycle: cycle})()
+        event = type('Event', (), {'accept': lambda self: None})()
+        panel.cycle_clicked(None, [point], event)
+    summary = panel.session.summary(panel._selected_run)
+    assert summary.N3 == 2 and summary.forced_mask.sum() == 2
+    assert '2 re-included' in panel.counts.text()
+
+
+def test_filter_change_reconciles_forced_cycle_before_save(window, tmp_path):
+    window.set_reduction_mode('pb_composition')
+    panel = window.pb_composition
+    panel.restore(session_pair(tmp_path).to_dict())
+    panel.review_run()
+    point = type('Point', (), {'data': lambda self: 3})()
+    event = type('Event', (), {'accept': lambda self: None})()
+    panel.cycle_clicked(None, [point], event)
+    assert panel.session.summary(panel._selected_run).forced_mask[2]
+    panel.outlier.setValue(5.)
+    assert not panel._selected_run.forced and panel._accepted[3]
+    window.undo()
+    window.redo()
+    assert not panel._selected_run.forced and panel._accepted[3]
+    reopened = type(panel.session).from_dict(json.loads(json.dumps(panel.session.to_dict())))
+    assert reopened.summary(reopened.runs[panel._selected_run.id]).accepted_mask[2]

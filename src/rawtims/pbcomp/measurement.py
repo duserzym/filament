@@ -23,7 +23,8 @@ class PbMeasurementResult:
                 'ds': {**self.ds_metadata, **self.ds.to_dict()}}
 
 
-def measure_pair(ic, ds, *, min_relative_intensity=.2, outlier_sd=2., ic_mask=None, ds_mask=None):
+def measure_pair(ic, ds, *, min_relative_intensity=.2, outlier_sd=2., ic_mask=None, ds_mask=None,
+                 ic_forced=None, ds_forced=None):
     options = {'min_relative_intensity': float(min_relative_intensity), 'outlier_sd': float(outlier_sd)}
 
     def metadata(run):
@@ -34,6 +35,9 @@ def measure_pair(ic, ds, *, min_relative_intensity=.2, outlier_sd=2., ic_mask=No
     parameters = {**options, 'reduction_algorithm': ENGINE_VERSION,
                   'mask_policy': 'automatic_and_manual',
                   'masks': {'ic': dict(ic_mask or {}), 'ds': dict(ds_mask or {})}}
-    return PbMeasurementResult(reduce_dynamic(ic, **options, mask=ic_mask),
-                               reduce_dynamic(ds, **options, mask=ds_mask),
+    if any((ic_forced or {}).values()) or any((ds_forced or {}).values()):
+        parameters.update(mask_policy='automatic_and_manual_or_forced',
+                          forced={'ic': dict(ic_forced or {}), 'ds': dict(ds_forced or {})})
+    return PbMeasurementResult(reduce_dynamic(ic, **options, mask=ic_mask, forced=ic_forced),
+                               reduce_dynamic(ds, **options, mask=ds_mask, forced=ds_forced),
                                metadata(ic), metadata(ds), MappingProxyType(parameters))

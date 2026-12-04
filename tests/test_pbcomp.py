@@ -222,3 +222,46 @@ def test_dynamic_negative_204_outlier_uses_reference_filter(tmp_path):
     assert (result.N1, result.N2, result.N3) == (40, 38, 36)
     assert np.flatnonzero(~result.outlier_mask).tolist() == [0, 1, 2, 3]
     assert_allclose(result.means, six([17.5, 15.5, 37.5]), rtol=0, atol=1e-12)
+
+
+def test_forced_overrides_match_frozen_v060_release_arithmetic():
+    """Fixture was evaluated by e52ec8f's 0.6.0 reducer, before this implementation."""
+    from rawtims.readers.phoenix_xlsx import PhoenixPbRun
+    fixture = json.loads((Path(__file__).parent/'data/pbcomp-v060-forced.json').read_text())
+    run = PhoenixPbRun('synthetic.xlsx', 'a'*64, 'Synthetic', 'Synthetic', 'Synthetic',
+                       np.array(fixture['cycle_numbers']),
+                       {k: np.array(v) for k, v in fixture['intensities'].items()})
+    result = reduce_dynamic(run, mask={'8': False}, forced={'1': True, '3': True})
+    expected = fixture['expected']
+    assert (result.N1, result.N2, result.N3) == (40, 38, 37)
+    assert not result.intensity_mask[0] and not result.outlier_mask[0]
+    assert result.intensity_mask[2] and not result.outlier_mask[2]
+    assert np.flatnonzero(result.forced_mask).tolist() == [0, 2]
+    assert result.accepted_mask.tolist() == expected['accepted_mask']
+    assert result.intensity_mask.tolist() == expected['intensity_mask']
+    assert result.outlier_mask[result.intensity_mask].tolist() == expected['outlier_mask']
+    assert_allclose(result.means, list(expected['means'].values()), rtol=0, atol=0)
+    assert_allclose(result.se_pct, list(expected['se_pct'].values()), rtol=0, atol=0)
+    assert result.mean_I208S1 == expected['mean_I208S1']
+    assert not result.forced_mask.flags.writeable
+
+
+@pytest.mark.parametrize('mask,forced,message', [
+    ({'1': False}, {'1': True}, 'manually exclude'),
+    ({}, {'8': True}, 'automatically rejected'),
+    ({}, {'999': True}, 'unique cycle'),
+    ({}, {'1': 1}, 'boolean'),
+])
+def test_forced_overrides_refuse_conflicts_and_invalid_cycles(tmp_path, mask, forced, message):
+    run = read_phoenix_pb_composition(workbook(tmp_path/'Synthetic.xlsx'))
+    with pytest.raises(ValueError, match=message):
+        reduce_dynamic(run, mask=mask, forced=forced)
+
+
+def test_forced_can_rescue_zero_width_automatic_pass(tmp_path):
+    arrays = intensities([16., 8., 32.], n=8, noise=0., low=(), outliers=(), gains=(1., 1., 1.))
+    arrays = {name: np.full(8, value[0]) for name, value in arrays.items()}
+    run = read_phoenix_pb_composition(workbook(tmp_path/'Synthetic.xlsx', arrays=arrays))
+    result = reduce_dynamic(run, forced={'1': True, '2': True})
+    assert result.N3 == 2 and not result.outlier_mask.any()
+    assert_allclose(result.means, six([16., 8., 32.]))
