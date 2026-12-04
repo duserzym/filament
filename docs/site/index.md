@@ -2,7 +2,7 @@
 
 !!! abstract "In short"
     Review raw ID-TIMS acquisitions, check cycle masks and corrections, then export
-    ratios for age reduction. This manual covers 0.7.0, including Pb composition
+    ratios for age reduction. This manual covers 0.7.1, including Pb composition
     measurement mode.
 
 filament is the raw-data review app in the UPb Lab suite. It keeps acquisition

@@ -20,7 +20,7 @@ and hand full-precision ratios and correlations to
 [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/). Sessions stay local;
 optional upbdb publication shares versioned results with the lab.
 
-The [manual](https://duserzym.github.io/filament/) documents **0.7.0**,
+The [manual](https://duserzym.github.io/filament/) documents **0.7.1**,
 including Pb composition measurement mode.
 Screenshots use the bundled synthetic ET2535 Pb acquisition.
 
@@ -49,7 +49,7 @@ masks or their union. Saved sessions preserve masks and reduction parameters.
 ### Export ratios and measure Pb composition
 
 Export cycle-filtered ratios through `idtims-fractions/1`, review tables and
-clipboard text. In 0.7.0, **Mode → Pb composition** pairs unspiked (IC) and
+clipboard text. In 0.7.1, **Mode → Pb composition** pairs unspiked (IC) and
 207Pb–204Pb double-spiked (DS) Phoenix runs, filters cycles, and exports
 measured run ratios (`filament-pb-ratios/1`) or publishes Pb ratio revisions to
 upbdb. [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)

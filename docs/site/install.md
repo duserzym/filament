@@ -2,7 +2,7 @@
 
 !!! abstract "In short"
     Download the macOS Apple silicon app, unpack it and move it to Applications.
-    The manual covers 0.7.0.
+    The manual covers 0.7.1.
 
 ## Download
 

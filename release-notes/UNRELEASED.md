@@ -1,3 +1,0 @@
-- Re-include cycles rejected by the 20 % intensity filter or 2 SD outlier pass in Pb composition Review; re-included cycles appear as diamonds on both cycle plots and are recorded in undo/redo and the log.
-- Re-included cycles count in N3 and recompute run means and %SE on the final cycle set, while manual exclusion still works on accepted cycles (a cycle cannot be both excluded and re-included).
-- Published Pb ratio revisions and offline exports carry re-included cycles; older records without them are unchanged.

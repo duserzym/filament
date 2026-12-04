@@ -50,7 +50,7 @@ blank, initial Pb and age corrections.
 
 ![Export inspector](images/export-1440x900-light.webp)
 
-## Pb composition in 0.7.0
+## Pb composition in 0.7.1
 
 **Mode → Pb composition** reviews paired unspiked (IC) and 207Pb–204Pb
 double-spiked (DS) Phoenix runs. Confirm IC and DS roles, check intensity and
