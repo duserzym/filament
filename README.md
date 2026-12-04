@@ -49,9 +49,12 @@ masks or their union. Saved sessions preserve masks and reduction parameters.
 ### Export ratios and measure Pb composition
 
 Export cycle-filtered ratios through `idtims-fractions/1`, review tables and
-clipboard text. In 0.6.0, **Mode → Pb composition** pairs unspiked and
-207Pb–204Pb double-spiked Phoenix runs, reviews masks and uncertainty schemes,
-and exports compositions or publishes pinned revisions to upbdb. Read the
+clipboard text. In 0.6.0, **Mode → Pb composition** pairs unspiked (IC) and
+207Pb–204Pb double-spiked (DS) Phoenix runs, filters cycles, and exports
+measured run ratios (`filament-pb-ratios/1`) or publishes Pb ratio revisions to
+upbdb. [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)
+then loads those ratio revisions, confirms the DS74 spike version, runs the
+double-spike unmixing, and publishes the composition. Read the
 [composition walkthrough](https://duserzym.github.io/filament/pb-composition.html).
 
 <picture>

@@ -52,10 +52,16 @@ blank, initial Pb and age corrections.
 
 ## Pb composition in 0.6.0
 
-**Mode → Pb composition** reviews paired unspiked and 207Pb–204Pb double-spiked
-Phoenix acquisitions. Confirm IC/DS roles, select a versioned 74 spike, inspect
-editable masks, choose Hamelin linear 2025 or Rudge exponential uncertainties,
-and export composition and run tables. A multivariate weighted mean retains
-fitted relative overdispersion. Optional upbdb publication pins originals, masks,
-parameters and spike revision, with explicit preview and saved retries.
-Follow the [full composition workflow](pb-composition.md) for limits and units.
+**Mode → Pb composition** reviews paired unspiked (IC) and 207Pb–204Pb
+double-spiked (DS) Phoenix runs. Confirm IC and DS roles, check intensity and
+2 SD outlier filters, edit manual cycle masks, and inspect run-level QC
+statistics (six measured ratios, 1σ %SE, counts `N1`–`N3`, and mean 208Pb
+intensity). filament does not select spikes, run unmixing, or combine
+compositions. Export a `filament-pb-ratios/1` file for offline hand-off, or
+publish both originals, masks, and run means to upbdb as a versioned **Pb ratio
+revision** with explicit preview and saved retries. Open those ratio revisions
+(or the offline export) in
+[ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)
+to confirm the DS74 spike version, calculate and optionally combine
+compositions, and publish the composition revision. Follow the
+[full composition workflow](pb-composition.md) for equations, limits, and units.

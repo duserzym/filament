@@ -71,8 +71,8 @@ The Pb run exports {{ v.overview.blocks }} blocks × {{ v.overview.per_block }} 
 
     **Legacy Tripoli:** accepts the exported cycle values; selects/rejects cycles and computes arithmetic run statistics. It applies **no additional dead-time correction**. It can perform an oxide correction when needed.
 
-    **filament:** reads those cycle values or independently reconstructs them from acquisitions; makes reduction choices explicit; carries masks, ratios, errors and correlations to a fraction contract.
+    **filament:** reads those cycle values or independently reconstructs them from acquisitions; makes reduction choices explicit; carries masks, ratios, errors and correlations to a fraction contract (and publishes paired IC/DS Pb ratio revisions for common-Pb runs).
 
-    **IDTIMS_UPbRPy:** applies fractionation and tracer/blank/common-Pb corrections and computes dates and their uncertainties in its own Python process.
+    **IDTIMS_UPbRPy:** applies fractionation and tracer/blank/common-Pb corrections to compute U–Pb dates, and performs DS74 double-spike unmixing on filament's Pb ratio revisions to publish Pb compositions, in its own Python process.
 
 **In filament:** `rawtims.readers.ionvantage_raw.decode_raw`, `rawtims.reprocess.reprocess`, `rawtims.fractions.fraction_row`. These calculations run without a graphical interface.
