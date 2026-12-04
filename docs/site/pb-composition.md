@@ -13,12 +13,13 @@ reduction (filament measured ratios → ID-TIMS Reduction results):
 - **filament** reads raw Phoenix ATONA XLSX exports (`CYCLES`), pairs one
   unspiked run (IC, role `pb_ic`) with one 207Pb–204Pb double-spiked run (DS,
   role `pb_ds`) for a `pb_composition` fraction, applies the intensity filter,
-  multi-dynamic combination, 2 SD outlier pass, and manual cycle masks, and
-  computes the six measured run ratios with 1σ `%SE`, counts (`N1`, `N2`, `N3`),
-  and mean 208Pb intensity. It performs run-level QC only—no spike selection,
-  composition unmixing, or weighted mean. It publishes both runs and original
-  workbooks to upbdb as an immutable **Pb ratio revision** (`engine="rawtims.pbcomp"`),
-  or exports them offline in `filament-pb-ratios/1` JSON.
+  multi-dynamic combination, 2 SD outlier pass, and manual cycle exclusions or
+  re-includes, and computes the six measured run ratios with 1σ `%SE`, counts
+  (`N1`, `N2`, `N3`), and mean 208Pb intensity. It performs run-level QC only—no
+  spike selection, composition unmixing, or weighted mean. It publishes both runs
+  and original workbooks to upbdb as an immutable **Pb ratio revision**
+  (`engine="rawtims.pbcomp"`), or exports them offline in `filament-pb-ratios/1`
+  JSON.
 - **[ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/guide.html#pb-composition)**
   loads those Pb ratio revisions from upbdb (or filament's offline export),
   confirms an immutable type-74 (`DS74`) spike version, runs the double-spike
@@ -45,10 +46,15 @@ private MATLAB runs is a separate supervisor check.
 3. Check run-reduction settings. Intensity threshold `0.2` and `2 SD` outlier
    rejection are the defaults and are stored in an immutable raw-reduction
    parameter set.
-4. In **Review**, choose an IC or DS run and click cycles in the ratio plots to
-   include or exclude them. Shading distinguishes the intensity filter,
-   automatic 2 SD outlier rejection, and manual exclusions. Mask edits
-   recompute the six run means and 1σ `%SE` and keep undo/redo history.
+4. In **Review**, choose an IC or DS run and click cycles on either cycle plot
+   to change their mask. Click an accepted cycle to exclude it manually, or
+   click a cycle rejected by the 20 % intensity filter or 2 SD outlier pass to
+   re-include it (a forced include); a cycle cannot be both re-included and
+   excluded. Shading distinguishes the intensity filter, automatic 2 SD outlier
+   rejection, and manual exclusions, while re-included cycles are drawn as
+   diamonds on both plots. Re-included cycles count in `N3` and in the run
+   means; mask edits recompute the six run means and 1σ `%SE` on the final cycle
+   set and are recorded in undo/redo history and the log.
 5. Inspect the run-level QC tables (six measured ratios, 1σ `%SE`, `N1`/`N2`/`N3`,
    and mean `I_208,S1` in volts). Export confirmed pairs offline as a
    `filament-pb-ratios/1` JSON file alongside the original XLSX workbooks
@@ -86,13 +92,15 @@ at the first nonnumeric first cell. Missing columns and invalid intensities
 produce explicit errors.
 
 Each reduced pair yields an IC and a DS run summary (`N1`, `N2`, `N3`,
-`mean_I208S1` in volts, the six means and 1σ `%SE`, and the three boolean
-masks `intensity`, `outlier`, and `manual` in original `CYCLES` row order).
-filament writes those records into a `filament-pb-ratios/1` offline export
-(with relative paths and SHA-256 hashes for both original workbooks) or
-publishes them to upbdb via `POST /v1/tims/reduction/pb-ratio-revisions` with
-`engine="rawtims.pbcomp"`. Double-spike unmixing, DS74 spike selection, and
-composition publication run downstream in ID-TIMS Reduction (`engine="idtims"`).
+`mean_I208S1` in volts, the six means and 1σ `%SE`, and the boolean masks
+`intensity`, `outlier`, `manual`, plus optional `forced` for re-included cycles,
+in original `CYCLES` row order; `forced` is omitted when no cycles are
+re-included, leaving older records unchanged). filament writes those records
+into a `filament-pb-ratios/1` offline export (with relative paths and SHA-256
+hashes for both original workbooks) or publishes them to upbdb via
+`POST /v1/tims/reduction/pb-ratio-revisions` with `engine="rawtims.pbcomp"`.
+Double-spike unmixing, DS74 spike selection, and composition publication run
+downstream in ID-TIMS Reduction (`engine="idtims"`).
 
 ## Dynamic run reduction
 
@@ -136,13 +144,19 @@ The six run ratios, in their fixed input order, are
 
 One outlier pass retains only cycles whose 206/204 **and** 207/204 are strictly
 between their respective mean minus and plus two sample standard deviations.
-`outlier_sd` changes this multiplier. Any manual cycle exclusions are recorded
-in a separate `manual` mask (all `true` when none exist), and `outlier` is a
-subset of `intensity`. The engine then recomputes the dynamic expressions from
-the final retained cycles (`outlier AND manual`), including \(\bar R_{86}\). It
-reports all-cycle, intensity-retained, and final retained counts \(N_1,N_2,N_3\),
-all three boolean masks in original `CYCLES` row order, six means, and six
-1 sigma percent standard errors:
+`outlier_sd` changes this multiplier. The automatic intensity and strict 2 SD
+passes run first, once, and `outlier` is a subset of `intensity`. Manual cycle
+exclusions are recorded in `manual` (all `true` when none exist). Automatically
+rejected cycles can be re-included in an optional `forced` mask (`outlier` is
+`false` and `manual` is `true`, so a cycle cannot be both re-included and
+excluded; `forced` is omitted when all values are `false`, leaving older records
+unchanged). The engine then recomputes the dynamic expressions, including
+\(\bar R_{86}\), on the final retained cycle set
+`final = (outlier AND manual) OR forced`, matching filament 0.6.0 arithmetic
+(while `mean_I208S1` stays on the intensity-kept cycles). It reports all-cycle,
+intensity-retained, and final retained counts \(N_1,N_2,N_3\), the boolean masks
+in original `CYCLES` row order, six means, and six 1 sigma percent standard
+errors:
 
 \[
 \%SE=\frac{\operatorname{sd}(R)/\sqrt{N_3}}{\operatorname{mean}(R)}100.
@@ -151,8 +165,10 @@ all three boolean masks in original `CYCLES` row order, six means, and six
 Strict bounds are intentional. A perfectly constant rejection ratio has a
 zero-width interval and rejects every cycle. Fewer than two usable cycles is
 an error; the engine does not silently change that reference rule. These run
-summaries, masks, and `mean_I208S1` (in volts) are the exact measured evidence
-that filament exports or publishes as a Pb ratio revision.
+summaries, masks (including any re-included cycles), and `mean_I208S1` (in
+volts) are the exact measured evidence that filament exports or publishes as a
+Pb ratio revision; upbdb's measured ratio view and ID-TIMS Reduction's Run QC
+show how many cycles were re-included per run.
 
 ## Linear and exponential inversion
 

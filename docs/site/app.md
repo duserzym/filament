@@ -54,9 +54,9 @@ blank, initial Pb and age corrections.
 
 **Mode → Pb composition** reviews paired unspiked (IC) and 207Pb–204Pb
 double-spiked (DS) Phoenix runs. Confirm IC and DS roles, check intensity and
-2 SD outlier filters, edit manual cycle masks, and inspect run-level QC
-statistics (six measured ratios, 1σ %SE, counts `N1`–`N3`, and mean 208Pb
-intensity). filament does not select spikes, run unmixing, or combine
+2 SD outlier filters, exclude accepted cycles or re-include rejected cycles,
+and inspect run-level QC statistics (six measured ratios, 1σ %SE, counts
+`N1`–`N3`, and mean 208Pb intensity). filament does not select spikes, run unmixing, or combine
 compositions. Export a `filament-pb-ratios/1` file for offline hand-off, or
 publish both originals, masks, and run means to upbdb as a versioned **Pb ratio
 revision** with explicit preview and saved retries. Open those ratio revisions
