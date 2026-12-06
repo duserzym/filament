@@ -1,20 +1,68 @@
-"""App settings around the unchanged shared update controls."""
+"""App-local version/update presentation around the shared update pathway."""
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from rawtims_gui.labupdate.qt import NotesLabel, release_notes_url
-from rawtims_gui.labupdate.qt import VersionChip as SharedVersionChip
+from rawtims_gui.labupdate.qt import CheckUpdatesButton as SharedCheckUpdatesButton
 from rawtims_gui.labupdate.state import button_view
 
 
-class VersionChip(SharedVersionChip):
-    """Open the app's update settings from the running-version chip."""
+class CheckUpdatesButton(SharedCheckUpdatesButton):
+    """One version-and-arrows control, retaining the shared actions and states."""
 
-    def __init__(self, updater, parent=None):
-        super().__init__(updater, parent)
+    def __init__(self, updater, open_settings=None, parent=None):
         self._dialog = None
+        super().__init__(updater, open_settings or self.open_dialog, parent)
+
+    def _changed(self, state):
+        super()._changed(state)
+        self.setText(f"v{self.updater.version.removeprefix('v')}")
+        # Only the running version and font affect geometry, never update state.
+        self.setFixedSize(self.fontMetrics().horizontalAdvance(self.text()) + 38,
+                          max(21, self.fontMetrics().height() + 4))
+        action = "Open update actions"
+        if state.status in {"idle", "none", "error", "unsupported"}:
+            action = "Check for updates and open update actions"
+        view = button_view(state, self.updater.version, self.updater.auto_download)
+        self.setToolTip(f"{self.text()} · {action} · {view.text}")
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.FontChange and hasattr(self, "updater"):
+            self._changed(self.updater.state)
+
+    def paintEvent(self, event):
+        # Keep the host tool-button surface, hover and keyboard-focus styling.
+        option = QtWidgets.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ""
+        painter = QtWidgets.QStylePainter(self)
+        painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, option)
+        painter.setPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText))
+        painter.drawText(QtCore.QRect(7, 0, self.width() - 32, self.height()),
+                         QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
+                         self.text())
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.save()
+        painter.translate(self.width() - 13, self.height() / 2)
+        painter.rotate(self._angle)
+        painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText), 1.6,
+                                  QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenCapStyle.RoundCap))
+        for rotation in (0, 180):
+            painter.save()
+            painter.rotate(rotation)
+            painter.drawArc(QtCore.QRectF(-6, -6, 12, 12), 20 * 16, 140 * 16)
+            painter.drawPolyline(QtGui.QPolygonF([QtCore.QPointF(-7, -5), QtCore.QPointF(-5.6, -2), QtCore.QPointF(-2.5, -3.5)]))
+            painter.restore()
+        painter.restore()
+        if self.property("badge"):
+            painter.setPen(QtGui.QPen(self.palette().color(QtGui.QPalette.ColorRole.Window), 1.2))
+            painter.setBrush(self.palette().brush(QtGui.QPalette.ColorRole.Highlight))
+            painter.drawEllipse(QtCore.QPointF(self.width() - 4, 4), 3, 3)
+        painter.end()
 
     def open_dialog(self, manual=False):
+        self.popover.hide()
         if self._dialog is None:
             self._dialog = UpdatesDialog(self.updater, self.window())
         self._dialog.show()

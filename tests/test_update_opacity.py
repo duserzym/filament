@@ -9,8 +9,9 @@ pytest.importorskip("PySide6")
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from rawtims_gui.labupdate.config import UpdateConfig
-from rawtims_gui.labupdate.qt import CheckUpdatesButton, Updater
+from rawtims_gui.labupdate.qt import Updater
 from rawtims_gui.studio.theme import apply_theme
+from rawtims_gui.update_widgets import CheckUpdatesButton
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

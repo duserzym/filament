@@ -435,19 +435,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self._show_skipped(problems)
 
     def _build_update_controls(self) -> None:
-        from rawtims_gui.labupdate.qt import CheckUpdatesButton, Updater
+        from rawtims_gui.labupdate.qt import Updater
         from rawtims_gui.update_config import update_config
-        from rawtims_gui.update_widgets import VersionChip
+        from rawtims_gui.update_widgets import CheckUpdatesButton
 
         self.updater = Updater(update_config(), branding.VERSION, self, settings=self.settings)
         self.update_controls = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(self.update_controls)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
-        self.version_chip = VersionChip(self.updater, self.update_controls)
-        self.check_updates_button = CheckUpdatesButton(self.updater, self.version_chip.open_dialog, self.update_controls)
+        self.check_updates_button = CheckUpdatesButton(self.updater, parent=self.update_controls)
         row.addWidget(self.check_updates_button)
-        row.addWidget(self.version_chip)
         self.update_controls.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
 
     def _action(self, text: str, slot, shortcut=None, *, checkable: bool = False, tip: str | None = None) -> QtGui.QAction:
@@ -544,7 +542,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from rawtims_gui.resources import build_menu as build_resources_menu
         self.resources_menu = build_resources_menu(self)
         help_menu = bar.addMenu("Help")
-        help_menu.addAction(self._action("Updates…", lambda: self.version_chip.open_dialog(manual=True)))
+        help_menu.addAction(self._action("Updates…", lambda: self.check_updates_button.open_dialog(manual=True)))
         from rawtims_gui.user_guide import show_user_guide
         help_menu.addAction(self._action("User guide", lambda: show_user_guide(self)))
         self.walkthrough_action = self._action("Walkthrough: change the dead time", lambda: self.walkthrough.start())

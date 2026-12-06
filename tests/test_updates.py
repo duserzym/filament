@@ -14,14 +14,15 @@ from pathlib import Path
 
 import pytest
 from labupdate_signing import sign
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from rawtims import branding
 from rawtims_gui import main, update_config
 from rawtims_gui.labupdate import platform_key
 from rawtims_gui.labupdate.manifest import Release
 from rawtims_gui.labupdate.minisign import parse_public_key, verify_file
-from rawtims_gui.labupdate.qt import CheckUpdatesButton, Updater
+from rawtims_gui.labupdate.qt import Updater
+from rawtims_gui.labupdate.state import STATES, UpdateState, button_view
 from rawtims_gui.labupdate.release import build_feed
 from rawtims_gui.labupdate.selftest import (
     SELF_TEST_DATA,
@@ -30,7 +31,7 @@ from rawtims_gui.labupdate.selftest import (
 )
 from rawtims_gui.labupdate.tls import urlopen
 from rawtims_gui.studio.theme import build_application
-from rawtims_gui.update_widgets import UpdatesDialog
+from rawtims_gui.update_widgets import CheckUpdatesButton, UpdatesDialog
 from scripts import build_desktop
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,29 +156,43 @@ def app():
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("layout", ["wall", "classic"])
-def test_window_update_controls_fit_1280x800(app, qt_settings_folder, theme, layout):
+@pytest.mark.parametrize("size", [(1280, 800), (1512, 982)])
+def test_window_update_controls_fit(app, qt_settings_folder, monkeypatch, theme, layout, size):
     build_application(["updates-test"], theme_mode=theme)
     window = main.MainWindow(restore_geometry=False, layout=layout)
     try:
         assert not window.updater._started
-        window.resize(1280, 800)
+        window.resize(*size)
         window.show()
         for _ in range(4):
             app.processEvents()
-        assert window.size() == QtCore.QSize(1280, 800)
+        assert window.size() == QtCore.QSize(*size)
         assert window.updater._started
+        checked = []
+        monkeypatch.setattr(window.updater, "check", lambda **kwargs: checked.append(kwargs))
         assert window.check_updates_button.isVisible()
         assert window.check_updates_button.accessibleName() == "Check for updates"
-        assert window.version_chip.isVisible()
-        assert window.version_chip.text() == f"v{branding.VERSION}"
-        for widget in (window.check_updates_button, window.version_chip):
-            rect = QtCore.QRect(widget.mapTo(window, QtCore.QPoint()), widget.size())
-            assert window.rect().contains(rect)
-            assert widget.visibleRegion().boundingRect() == widget.rect()
+        assert window.check_updates_button.text() == f"v{branding.VERSION}"
+        assert window.findChild(QtWidgets.QToolButton, "VersionChip") is None
+        assert window.update_controls.layout().count() == 1
+        geometry = window.check_updates_button.geometry()
+        for status in ("none", "available"):
+            window.updater.stateChanged.emit(UpdateState(status, info={"version": "9.0.0"}))
+            app.processEvents()
+            assert window.check_updates_button.geometry() == geometry
+            for widget in (window.check_updates_button, window.update_controls):
+                rect = QtCore.QRect(widget.mapTo(window, QtCore.QPoint()), widget.size())
+                assert window.rect().contains(rect)
+                assert widget.visibleRegion().boundingRect() == widget.rect()
         assert window.check_updates_button.whats_new_card.button is window.check_updates_button
-        window.version_chip.open_dialog()
-        assert window.version_chip._dialog.isVisible()
-        window.version_chip._dialog.close()
+        window.check_updates_button.click()
+        settings_button = next(button for button in window.check_updates_button.popover.findChildren(QtWidgets.QPushButton)
+                               if button.text() == "Update settings")
+        settings_button.click()
+        assert window.check_updates_button._dialog.isVisible()
+        assert not window.check_updates_button.popover.isVisible()
+        window.check_updates_button._dialog.close()
+        assert checked == [{"manual": True}]
         # Source checkouts never schedule a replacement check.
         assert window.updater.state.status == "unsupported"
     finally:
@@ -185,6 +200,59 @@ def test_window_update_controls_fit_1280x800(app, qt_settings_folder, theme, lay
         assert window.updater._closing
         window.deleteLater()
         build_application(["updates-test"], theme_mode="light")
+
+
+@pytest.mark.parametrize("status", sorted(STATES))
+def test_merged_button_preserves_state_and_click(app, tmp_path, monkeypatch, status):
+    prefs = QtCore.QSettings(str(tmp_path / "button.ini"), QtCore.QSettings.Format.IniFormat)
+    updater = Updater(update_config.update_config(), branding.VERSION, preview=status, settings=prefs)
+    button = CheckUpdatesButton(updater)
+    checked = []
+    monkeypatch.setattr(updater, "check", lambda **kwargs: checked.append(kwargs))
+    try:
+        button.show()
+        app.processEvents()
+        size = button.size()
+        view = button_view(updater.state, updater.version, updater.auto_download)
+        assert button.objectName() == "CheckUpdatesButton"
+        assert button.accessibleName() == "Check for updates"
+        assert QtGui.QAccessible.queryAccessibleInterface(button).role() == QtGui.QAccessible.Role.Button
+        assert button.text() == f"v{branding.VERSION}"
+        assert button.text() in button.toolTip()
+        assert view.text in button.toolTip()
+        assert "open update actions" in button.toolTip().lower()
+        assert button.property("badge") == view.badge
+        assert button.property("busy") == view.busy
+        animate = button.style().styleHint(QtWidgets.QStyle.StyleHint.SH_Widget_Animate, None, button)
+        assert button._rotation_timer.isActive() == bool(view.busy and animate)
+        if view.busy:
+            button._rotate()
+            assert button._angle == 12
+        for next_status in sorted(STATES):
+            updater.stateChanged.emit(replace(updater.state, status=next_status))
+            assert button.size() == size
+        updater.stateChanged.emit(updater.state)
+        # Keyboard activation keeps the existing check/open/toggle semantics.
+        QtTest.QTest.keyClick(button, QtCore.Qt.Key.Key_Space)
+        assert button.popover.isVisible()
+        assert checked == ([{"manual": True}] if status in {"idle", "none", "error", "unsupported"} else [])
+        button.click()
+        assert not button.popover.isVisible()
+        assert len(checked) <= 1
+        font = button.font()
+        font.setPointSize(font.pointSize() + 3)
+        button.setFont(font)
+        assert button.width() >= button.fontMetrics().horizontalAdvance(button.text()) + 38
+        button.open_dialog(manual=True)
+        assert button._dialog.isVisible()
+        assert checked[-1] == {"manual": True}
+    finally:
+        updater.shutdown()
+        if button._dialog is not None:
+            button._dialog.close()
+        button.close()
+        button.deleteLater()
+        updater.deleteLater()
 
 
 @pytest.mark.parametrize("previous,show", [(None, False), ("0.3.2", True), ("0.6.0", True), ("0.7.0", True), (branding.VERSION, False), ("9.0.0", False)])
