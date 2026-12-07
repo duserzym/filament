@@ -109,6 +109,7 @@ DEFAULT_SIZE = QtCore.QSize(1280, 800)
 MINIMUM_SIZE = QtCore.QSize(1024, 640)
 GEOMETRY_KEY = "window/geometry"
 THEME_KEY = "theme_mode"
+LIGHT_DEFAULT_MIGRATION_KEY = "migrations/light_default_v1"
 FIT_ALL_KEY = "plots/fit_all_points"
 THEME_MODES = ("light", "dark", "system")
 DEFAULT_INTENSITIES = 6
@@ -133,6 +134,22 @@ LEGEND_TIP = ("Filled: used. Hollow red: excluded by hand or by block. Grey cros
 def app_settings() -> QtCore.QSettings:
     """Per-viewer preferences (the user scope of QSettings)."""
     return QtCore.QSettings(branding.QSETTINGS_ORG, branding.QSETTINGS_APP)
+
+
+def saved_theme_mode(settings: QtCore.QSettings) -> str:
+    """Resolve preferences before creating any windows; retire legacy auto once.
+
+    Older settings have no provenance for System, so treat it (and Auto) as an
+    implicit default. After this migration, a new System selection is retained.
+    """
+    mode = str(settings.value(THEME_KEY, "light", type=str) or "light")
+    if not settings.value(LIGHT_DEFAULT_MIGRATION_KEY, False, type=bool):
+        if mode in {"system", "auto"}:
+            mode = "light"
+            settings.setValue(THEME_KEY, mode)
+        settings.setValue(LIGHT_DEFAULT_MIGRATION_KEY, True)
+        settings.sync()
+    return mode if mode in THEME_MODES else "light"
 
 
 def load_remembered(settings: QtCore.QSettings) -> dict[str, MethodMapping]:
@@ -2332,6 +2349,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if mode not in THEME_MODES:
             return
         self.settings.setValue(THEME_KEY, mode)
+        # This UI action is an explicit choice, including a new System choice.
+        self.settings.setValue(LIGHT_DEFAULT_MIGRATION_KEY, True)
         self.theme_actions[mode].setChecked(True)
         apply_theme(QtWidgets.QApplication.instance(), mode)
         self.refresh_theme()
@@ -2473,9 +2492,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify is not None:
         return run_verify(args.verify, args.verification_output)
     settings = app_settings()
-    theme_mode = args.theme or str(settings.value(THEME_KEY, "light", type=str) or "light")
-    if theme_mode not in THEME_MODES:
-        theme_mode = "light"
+    saved_mode = saved_theme_mode(settings)
+    theme_mode = args.theme or saved_mode
     app = build_application([sys.argv[0]], theme_mode=theme_mode)
     from rawtims_gui.database_reduction import LinkEvents, handle_deep_link
     link_events = LinkEvents(app)

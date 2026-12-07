@@ -87,6 +87,9 @@ width, with a block strip per card. Both scroll vertically when needed; switchin
 keeps your selections, masks and plot state.
 
 The light and dark themes use the lab suite's quiet surfaces and filament accent.
+Light is the default. Choose **View > Theme > Dark** for dark mode or
+**View > Theme > System** to follow the operating system. Existing automatic
+theme preferences reset to light once; an explicit dark choice is retained.
 Ratios / Intensities / Table form a segmented view switch; inspector tabs use an
 underline, and the numbered workflow rail connects the existing steps. Undo,
 Redo and Reset keep their short text labels, with the full action as tooltip and

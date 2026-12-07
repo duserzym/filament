@@ -9,16 +9,15 @@
 # The "upbrpy.*" application property names remain compatible with the source.
 from __future__ import annotations
 
-import sys
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 os.environ.setdefault("PYQTGRAPH_QT_LIB", "PySide6")
 
-from PySide6 import QtCore, QtGui, QtWidgets
-
 import pyqtgraph as pg
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from rawtims.branding import QSETTINGS_APP, QSETTINGS_ORG
 
@@ -245,8 +244,22 @@ def active_theme(app: QtWidgets.QApplication | None = None) -> ThemeSpec:
 def apply_theme(app: QtWidgets.QApplication, theme_mode: str) -> ThemeSpec:
     import gc
 
+    # Native dialogs/chrome must use the same scheme as QSS, even on a dark OS.
+    # Clear our override when the user explicitly opts back into System.
+    app.setProperty("upbrpy.theme_mode", theme_mode)
+    app.styleHints().setColorScheme({
+        "light": QtCore.Qt.ColorScheme.Light,
+        "dark": QtCore.Qt.ColorScheme.Dark,
+        "system": QtCore.Qt.ColorScheme.Unknown,
+    }.get(theme_mode, QtCore.Qt.ColorScheme.Light))
     resolved_name = resolve_theme_name(app, theme_mode)
     theme = THEMES[resolved_name]
+    app.setProperty("upbrpy.resolved_theme", resolved_name)
+    # Plot constructors otherwise start with pyqtgraph's black canvas. Set the
+    # defaults before any widgets are constructed; scientific tokens stay shared.
+    from rawtims_gui.plot_palette import plot_palette
+    plot = plot_palette(theme)
+    pg.setConfigOptions(background=plot.background, foreground=plot.axisText)
     palette = _build_palette(theme)
     sheet = _stylesheet(theme)
     # Avoid redundant repolishing and cyclic collection while Qt visits widgets.
@@ -267,8 +280,6 @@ def apply_theme(app: QtWidgets.QApplication, theme_mode: str) -> ThemeSpec:
         finally:
             if was_enabled:
                 gc.enable()
-    app.setProperty("upbrpy.theme_mode", theme_mode)
-    app.setProperty("upbrpy.resolved_theme", resolved_name)
     for widget in app.topLevelWidgets():
         widget.update()
         for frame in widget.findChildren(NeumorphicFrame):

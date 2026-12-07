@@ -173,7 +173,7 @@ class ChipButton(QtWidgets.QPushButton):
         self.tile_color = QtGui.QColor("#6177a2")
         self.tile_active = True
         self.tile_selected = False
-        self.dark_theme = True
+        self.dark_theme = active_theme().name == "dark"
         self.hovered = False
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(f"{mass}{element} isotope channel")
