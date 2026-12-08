@@ -13,13 +13,13 @@ ones.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
 import os
 import secrets
 import time
-from typing import Any, Literal
 import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
 
 import numpy as np
 
@@ -163,6 +163,7 @@ class Run:
     reduction_parameters: Any = None
     warnings: tuple[str, ...] = ()
     provenance: dict[str, Any] = field(default_factory=dict)
+    decoded_acquisition: Any = field(default=None, repr=False, compare=False)
 
     @property
     def n_cycles(self) -> int:

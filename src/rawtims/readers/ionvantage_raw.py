@@ -78,7 +78,7 @@ def input_hashes(folder):
     return result
 
 
-def rejection_mean(values, sigma=2.0, max_percent=5.0):
+def rejection_mean(values, sigma=2.0, max_percent=5.0, *, return_keep=False):
     """Reject all >sigma sample-SD outliers per pass, while prior loss <max%."""
     a = np.asarray(values, dtype=np.float64)
     if a.ndim == 1:
@@ -96,7 +96,8 @@ def rejection_mean(values, sigma=2.0, max_percent=5.0):
             raise ValueError("integration rejection would reject every acquisition in a collector")
         keep[:, changed] = candidate[:, changed]
         active = changed & ((len(a) - keep.sum(axis=0)) / len(a) < max_percent / 100)
-    return np.sum(a, axis=0, where=keep) / keep.sum(axis=0)
+    mean = np.sum(a, axis=0, where=keep) / keep.sum(axis=0)
+    return (mean, keep) if return_keep else mean
 
 
 def dead_time(values, tau_ns):
@@ -119,9 +120,10 @@ class DecodedAcquisition:
     block: np.ndarray
     hashes: dict[str, str]
     warnings: tuple[str, ...] = ()
+    noise_trace: dict | None = None
 
 
-def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
+def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> DecodedAcquisition:
     folder = Path(folder)
     iefs = sorted(folder.glob("*.ief"))
     method = iefs[0].stem if len(iefs) == 1 else folder.name
@@ -185,6 +187,7 @@ def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
     if any(c < 0 or c >= 18 for c in channels) or len(set(channels)) != len(channels):
         raise _unsupported(method, "invalid acquisition collector channels")
     values = a[:, channels, 0].astype(np.float64)
+    raw_values = values.copy() if capture_noise else None
     if not np.isfinite(values).all():
         raise _unsupported(method, "nonfinite acquisition intensity")
     for j, c in enumerate(collectors):
@@ -209,8 +212,13 @@ def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
     output, baselines, times, blocks = [], [], [], []
     warnings = []
     rejection = params.integration_rejection
-    def avg(x):
-        return rejection_mean(x, rejection.sigma, rejection.max_percent)
+    averages, operators, baseline_groups = [], [], []
+    def avg(x, start):
+        if not capture_noise:
+            return rejection_mean(x, rejection.sigma, rejection.max_percent)
+        mean, keep = rejection_mean(x, rejection.sigma, rejection.max_percent, return_keep=True)
+        averages.append({"start": int(start), "stop": int(start + len(x)), "keep": keep})
+        return mean
     for block_no, (start, stop) in enumerate(zip(starts, stops), 1):
         pos = int(start)
         mass_offset = mass[pos] - baseline_masses[0]
@@ -219,29 +227,35 @@ def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
             warnings.append("incomplete terminal baseline-only block ignored; it has no exported cycle rows")
             break
         baseline_values = []
+        baseline_ids = []
         for expected in baseline_masses:
             end = pos
             while end < stop and abs(mass[end] - expected - mass_offset) < 0.05:
                 end += 1
             if end - pos != 30:
                 raise _unsupported(method, "expected two 30-scan baselines per block")
-            baseline_values.append(avg(values[pos:end]))
+            baseline_ids.append(len(averages))
+            baseline_values.append(avg(values[pos:end], pos))
             pos = end
         baseline = np.mean(baseline_values, axis=0) if params.apply_baselines else np.zeros(len(collectors))
-        yy, tt = [], []
+        baseline_groups.append(baseline_ids)
+        yy, tt, ids = [], [], []
         while pos + sum(counts) <= stop:
-            cy, ct = [], []
+            cy, ct, ci = [], [], []
             for expected, count in zip(sequences, counts):
                 if not np.all(np.abs(mass[pos:pos+count] - expected - mass_offset) < 0.05):
                     raise _unsupported(method, "unexpected peak-hop sequence")
-                cy.append(avg(values[pos:pos+count]))
+                ci.append(len(averages))
+                cy.append(avg(values[pos:pos+count], pos))
                 ct.append(a[pos:pos+count, 0, 1].astype(float).mean())
                 pos += count
             yy.append(cy)
             tt.append(ct)
+            ids.append(ci)
         if element == "U" and stop == n and pos < stop and np.all(np.abs(mass[pos:stop] - sequences[0] - mass_offset) < 0.05):
             warnings.append(f"partial terminal U integration: {stop-pos}/10 acquisitions; reduced the acquired scans")
-            yy.append([avg(values[pos:stop])])
+            ids.append([len(averages)])
+            yy.append([avg(values[pos:stop], pos)])
             tt.append([a[pos:stop, 0, 1].astype(float).mean()])
             pos = stop
         if pos != stop:
@@ -252,6 +266,7 @@ def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
         for k in range(2 if element == "Pb" else 0, len(yy)):
             t0 = (tt[k-2, 0] + tt[k, -1]) / 2 if element == "Pb" else tt[k, 0]
             y = yy[k]
+            op = [[(ids[k][s], 1.0)] for s in range(len(sequences))]
             if params.beam_interpolation.enabled:
                 h = params.beam_interpolation.history_cycles
                 if element != "Pb":
@@ -260,6 +275,11 @@ def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
                 tm, vm = t.mean(axis=0), v.mean(axis=0)
                 slope = ((t-tm)[:, :, None] * (v-vm)).sum(axis=0) / (((t-tm)**2).sum(axis=0)[:, None])
                 y = vm + slope * (t0-tm)[:, None]
+                weights = 1 / h + (t-tm) * (t0-tm) / ((t-tm)**2).sum(axis=0)
+                op = [[(ids[k-h+1+j][s], float(weights[j, s])) for j in range(h)] for s in range(len(sequences))]
+            if params.apply_baselines:
+                op = [entries + [(i, -0.5) for i in baseline_ids] for entries in op]
+            operators.append(op)
             y = y - baseline
             if params.baseline.mode == "offset":
                 y -= np.array([params.baseline.offsets.get(c, 0) for c in collectors])
@@ -267,5 +287,8 @@ def decode_raw(folder, params: ReductionParameters) -> DecodedAcquisition:
             baselines.append(baseline)
             times.append(t0)
             blocks.append(block_no)
+    trace = None if not capture_noise else {"raw": raw_values, "corrected": values,
+            "integration_s": 1.0, "averages": averages, "operators": operators,
+            "baseline_groups": baseline_groups}
     return DecodedAcquisition(method, element, np.asarray(output), np.asarray(baselines), collectors,
-                              np.asarray(times), np.asarray(blocks), input_hashes(folder), tuple(warnings))
+                              np.asarray(times), np.asarray(blocks), input_hashes(folder), tuple(warnings), trace)

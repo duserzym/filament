@@ -80,7 +80,7 @@ def _functions(run, values, params):
                 put(f.key, {(238, 235): z / denom, (233, 235): x / denom, (238, 233): z / x}[pair])
 
 
-def reprocess(source, params: ReductionParameters) -> Run:
+def reprocess(source, params: ReductionParameters, *, noise_inputs=None) -> Run:
     """Reprocess a workbook/Run/.raw folder, never modifying the source Run.
 
     A Run argument supplies identity only: recomputation starts from the original
@@ -100,13 +100,20 @@ def reprocess(source, params: ReductionParameters) -> Run:
     acquired = as_acquired(run)
     values = run.values.copy()
     provenance = {"reduction_parameters_sha256": params.sha256, "reduction_route": params.route}
+    if noise_inputs is None and isinstance(source, Run):
+        noise_inputs = source.provenance.get("expected_sigma_inputs")
+    if noise_inputs is not None:
+        from rawtims.expected_sigma import NoiseInputs
+        noise_inputs = noise_inputs if isinstance(noise_inputs, NoiseInputs) else NoiseInputs(**noise_inputs)
+        provenance["expected_sigma_inputs"] = noise_inputs.to_dict()
+    decoded = None
     warnings = list(run.warnings)
     folder = raw_folder(path)
     if params.route == "raw":
         if folder is None:
             from rawtims.readers import UnsupportedFile
             raise UnsupportedFile(f"{run.metadata.method!r}: no accompanying .raw acquisition folder")
-        decoded = decode_raw(folder, params)
+        decoded = decode_raw(folder, params, capture_noise=True)
         if len(decoded.time) != run.n_cycles or not np.array_equal(decoded.block, run.block):
             from rawtims.readers import UnsupportedFile
             raise UnsupportedFile(f"{decoded.method!r}: raw/workbook cycle correspondence differs; saved masks cannot safely apply")
@@ -174,7 +181,8 @@ def reprocess(source, params: ReductionParameters) -> Run:
     functions = tuple(replace(f, metadata={**f.metadata, "oxide_r18": params.oxide_r18})
                       if f.metadata.get("oxide_corrected") and params.oxide_r18 is not None else f for f in run.functions)
     return replace(run, functions=functions, values=values, invalid=invalid_mask(values, functions),
-                   reduction_parameters=params, warnings=tuple(warnings), provenance=provenance)
+                   reduction_parameters=params, warnings=tuple(warnings), provenance=provenance,
+                   decoded_acquisition=decoded)
 
 
 def reprocess_with_fallback(source, params):
