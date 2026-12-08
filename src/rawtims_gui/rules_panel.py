@@ -27,7 +27,9 @@ from rawtims.analysis import Analysis
 from rawtims.rules import RuleProposal
 
 RULES = {"chauvenet": "Java Chauvenet (one pass)", "k_sigma": "k-σ, iterative",
-         "legacy_two_sigma": "Legacy 2σ (one pass)", "legacy_chauvenet": "Legacy Chauvenet (repeated)"}
+         "legacy_two_sigma": "Legacy 2σ (one pass)", "legacy_chauvenet": "Legacy Chauvenet (repeated)",
+         "expected_sigma_k": "4 × expected σ (one pass)", "expected_chauvenet": "Chauvenet (expected σ)",
+         "expected_sigma_3": "3 × expected σ (one pass)"}
 SCOPES = {"run": "Whole run", "block": "Per block"}
 FUNCTION_SETS = {"mapped": "Group union", "one": "One chosen ratio", "plotted": "Plotted functions"}
 SHARED_SELECTION_TOOLTIP = ("Correlated ratios share one cycle selection: their errors are correlated through "
@@ -312,6 +314,11 @@ class RulesPanel(QtWidgets.QWidget):
 
     def _show_limits(self):
         rule = self.rule_combo.currentData()
+        objective = rule.startswith('expected_')
+        self.param_stack.setVisible(not objective)
+        self.scope_combo.setEnabled(getattr(self, '_analysis', None) is not None and not objective)
+        if objective:
+            self.scope_combo.setCurrentIndex(self.scope_combo.findData('run'))
         self.param_stack.setCurrentIndex(2 if rule == "legacy_two_sigma" else 1 if rule == "k_sigma" else 0)
         self.min_n.setVisible(rule == "chauvenet")
         self.per_ratio_box.setVisible(rule.startswith("legacy_"))
@@ -327,10 +334,28 @@ class RulesPanel(QtWidgets.QWidget):
 
     def _edited(self, *_args) -> None:
         if not self._loading:
+            self._objective_availability()
             self.parametersEdited.emit()
+
+    def _objective_availability(self):
+        analysis = getattr(self, '_analysis', None)
+        if analysis is None or not self.rule_combo.currentData().startswith('expected_'):
+            if analysis is not None:
+                self.preview_button.setEnabled(True)
+            return
+        keys = ([self.ratio_combo.currentData()] if self.function_combo.currentData() == 'one' else
+                list(analysis.group_keys or analysis.ratio_keys))
+        if self.function_combo.currentData() == 'plotted':
+            keys = self.window().plotted_keys() if hasattr(self.window(), 'plotted_keys') else keys
+        model = analysis.expected_sigma()
+        missing = [key for key in keys if key not in model.factors]
+        self.preview_button.setEnabled(bool(keys) and not missing)
+        if missing:
+            self.result_label.setText('expected unavailable — ' + '; '.join(model.reasons.get(key, model.reason or 'unverified function') for key in missing))
 
     # ------------------------------------------------------------ display
     def update_panel(self, analysis: Analysis | None, proposal: RuleProposal | None) -> None:
+        self._analysis = analysis
         self._loading = True
         try:
             enabled = analysis is not None
@@ -415,6 +440,7 @@ class RulesPanel(QtWidgets.QWidget):
                 item.setToolTip(item.text())
                 self.result_list.addItem(item)
         self._fill_history(analysis)
+        self._objective_availability()
 
     def _fill_history(self, analysis: Analysis | None) -> None:
         self.history_list.clear()

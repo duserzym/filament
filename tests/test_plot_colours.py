@@ -66,7 +66,7 @@ def test_rare_actions_keep_text_and_full_names(window):
         assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly
         assert button.accessibleName() == action.text().replace('&', '')
         assert button.toolTip() == action.toolTip()
-    assert [b.accessibleName() for b in window.mode_buttons.values()] == ['Ratios', 'Intensities', 'Table']
+    assert [b.accessibleName() for b in window.mode_buttons.values()] == ['Ratios', 'Intensities', 'Table', 'Distributions']
 
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])

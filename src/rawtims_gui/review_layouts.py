@@ -8,12 +8,17 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from rawtims_gui.plot_palette import plot_palette
-from rawtims_gui.plots import PlotWall, format_number, plot_stats
+from rawtims_gui.plots import PlotWall, format_number
 from rawtims_gui.studio.naming import natural_sort_key
 from rawtims_gui.studio.review_toolbar import ReviewToolbar
 from rawtims_gui.studio.splitters import StudioSplitter, _SplitterHandle
 from rawtims_gui.studio.theme import active_theme
-from rawtims_gui.studio.widgets import ElidedLabel, SegmentedBar, SegmentButton, set_style
+from rawtims_gui.studio.widgets import (
+    ElidedLabel,
+    SegmentButton,
+    SegmentedBar,
+    set_style,
+)
 
 
 @dataclass(frozen=True)
@@ -170,12 +175,22 @@ class SharedBlocks(QtWidgets.QWidget):
         left = offset + vb.mapViewToScene(QtCore.QPointF(vb.viewRange()[0][0], 0)).x()
         right = left + vb.width()
         for block, cell in self.cells.items():
-            cycles = self.analysis.run.cycle[self.analysis.run.block == block]
+            cycles = self.plot._cycles[self.analysis.run.block == block]
             x0 = offset + vb.mapViewToScene(QtCore.QPointF(float(cycles.min())-.5, 0)).x()
             x1 = offset + vb.mapViewToScene(QtCore.QPointF(float(cycles.max())+.5, 0)).x()
             start, end = round(max(left, x0)), round(min(right, x1))
             cell.setGeometry(start, 0, max(0, end-start), 18)
             cell.setVisible(end > start)
+
+    def set_diagnostics(self, result):
+        from rawtims_gui.distribution_views import flag_text
+        for block, cell in self.cells.items():
+            stats = result.blocks.get(block) if result else None
+            glyph = ' ↗' if stats and 'drift' in stats.flags else ' ⋮' if stats and 'two_clusters' in stats.flags else ' !' if stats and stats.flags else ''
+            cell.setText(str(block) + glyph)
+            if stats:
+                cell.setToolTip(cell.toolTip() + '\n' + flag_text(stats) + '\nFlags are diagnostic only; never automatic block rejection.')
+                cell.setAccessibleName(cell.accessibleName() + '; ' + flag_text(stats))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -306,6 +321,25 @@ class RatioCard(QtWidgets.QFrame):
         self.header.doubleClicked.connect(lambda: maximise(self))
         layout.addWidget(self.header)
         layout.addWidget(plot, 1)
+        from rawtims_gui.distribution_views import BlockDistributions
+        self.distribution_row = BlockDistributions(plot, self)
+        layout.addWidget(self.distribution_row)
+        self.distributions_button = tool('Dist', f'Open Distributions workspace for {plot.key}',
+                                         lambda: self.window().open_distributions(plot.key))
+        self.distributions_button.setFixedSize(34, 20)
+        self.row_button = tool('▾', f'Expand / collapse block distributions for {plot.key}', self.toggle_distribution_row)
+        self.row_button.setCheckable(True)
+        self.row_button.setFixedSize(20, 20)
+        for button in (self.distributions_button, self.row_button):
+            button.setParent(self.header)
+            button.setStyleSheet('QToolButton { padding: 0; min-width: 0; min-height: 0; font-size: 10px; }')
+        self.header_buttons = (*self.header_buttons[:-1], self.distributions_button, self.row_button, self.max_button)
+        settings = getattr(self.window(), 'settings', None)
+        expanded = settings.value(f'distributions/rows/{plot.key}',
+                                  settings.value('distributions/rows/all', True, type=bool), type=bool) if settings else True
+        self.row_button.setChecked(expanded)
+        self.row_button.setText('▾' if expanded else '▸')
+        self.distribution_row.setVisible(expanded)
         self.blocks = SharedBlocks(plot)
         layout.addWidget(self.blocks)
         self.blocks.blockClicked.connect(lambda block: self.window().toggle_block(block))
@@ -325,6 +359,12 @@ class RatioCard(QtWidgets.QFrame):
         self.tools.hide()
         plot.installEventFilter(self)
 
+    def toggle_distribution_row(self, checked):
+        self.distribution_row.setVisible(checked)
+        self.row_button.setText('▾' if checked else '▸')
+        self.window().settings.setValue(f'distributions/rows/{self.plot.key}', checked)
+        self.window().plot_wall._relayout()
+
     def set_stacked(self, stacked):
         """Reposition the existing header widgets without rebuilding the plot."""
         header = self.header.layout()
@@ -338,7 +378,7 @@ class RatioCard(QtWidgets.QFrame):
             header.addWidget(button, 0, column)
         header.setColumnStretch(0, 1)
         header.setColumnStretch(1, 3 if stacked else 0)
-        self.blocks.setVisible(not stacked)
+        self.blocks.setVisible(True)
 
     def eventFilter(self, watched, event):
         if watched is self.plot:
@@ -361,7 +401,7 @@ class RatioCard(QtWidgets.QFrame):
         self.plot.update_state(self.window().plot_wall.state)
         self.refresh(self.window().plot_wall.state)
 
-    def refresh(self, state):
+    def refresh(self, state, *, defer_diagnostics=False):
         stats = self.plot.display_stats()
         name = f'ln({self.plot.key})' if self.plot._log else self.plot.key
         if self.plot._inverted:
@@ -383,6 +423,30 @@ class RatioCard(QtWidgets.QFrame):
         self.log_button.setChecked(self.plot._log)
         self.chauvenet_button.setVisible(self.plot.key in state.analysis.group_keys)
         self.blocks.refresh(state.analysis)
+        ratio = self.plot.key in state.analysis.ratio_keys or self.plot.key in state.analysis.group_keys
+        self.distributions_button.setVisible(ratio)
+        self.row_button.setVisible(ratio)
+        self.distribution_row.setVisible(ratio and self.row_button.isChecked())
+        if ratio:
+            from rawtims_gui.distribution_views import diagnostics, verdict
+            identity = (id(state.analysis), id(state.analysis.values), id(state.analysis.expected_sigma()))
+            mask = state.analysis.included_for(self.plot.key).tobytes()
+            pending = (defer_diagnostics and getattr(self, '_diagnostic_identity', None) == identity
+                       and getattr(self, '_diagnostic_mask', None) != mask)
+            if pending:
+                result, reason = self.distribution_row.result, self.distribution_row.reason
+            else:
+                result, reason = diagnostics(state.analysis, self.plot.key)
+                self._diagnostic_identity, self._diagnostic_mask = identity, mask
+            self.distribution_row.pending = pending
+            self.distribution_row.refresh(state, result, reason)
+            expected = 'updating expected diagnostics…' if pending else verdict(result.run) if result else 'expected unavailable — ' + reason
+            if not state.display.frozen:
+                source = f' · source MSWD {mswd}' if self.plot._inverted else ''
+                self.summary.setText(f'{mean} ± {se}% SE · n {stats.n_used}/{stats.n_total} · {expected}{source}')
+                self.summary.setToolTip(detail + '\n' + expected + f'\n{mswd_label} of block means {mswd}')
+            if not pending:
+                self.blocks.set_diagnostics(result)
         if not getattr(self.plot, 'external_title', False):
             self.plot.external_title = True
             self.plot.getPlotItem().setTitle(None)
@@ -393,6 +457,7 @@ class RatioCard(QtWidgets.QFrame):
 class ReviewPlotWall(PlotWall):
     panel_size = WORK_SIZE
     layoutChanged = QtCore.Signal(str)
+    framePresented = QtCore.Signal()
     layout_key = 'review/wall/plot_layout_v1'
 
     def __init__(self, parent=None):
@@ -408,6 +473,11 @@ class ReviewPlotWall(PlotWall):
         self.shared_blocks.hide()
         self.shared_blocks.blockClicked.connect(lambda block: self.window().toggle_block(block))
         self.shared_blocks.rangeRequested.connect(lambda blocks: self.window().toggle_block_range(blocks))
+        self.diagnostic_timer = QtCore.QTimer(self)
+        self.diagnostic_timer.setSingleShot(True)
+        self.diagnostic_timer.setInterval(80)
+        self.diagnostic_timer.timeout.connect(self.refresh_diagnostics)
+        self.verticalScrollBar().valueChanged.connect(self.refresh_visible)
 
     def set_plot_layout(self, layout):
         if layout not in ('stacked', 'auto-fit'):
@@ -465,6 +535,12 @@ class ReviewPlotWall(PlotWall):
         if shell:
             shell.navigation_actions[mode].setChecked(True)
 
+    def set_distribution_rows(self, expanded):
+        self.settings.setValue('distributions/rows/all', expanded)
+        for card in self.cards:
+            card.row_button.setChecked(expanded)
+            card.toggle_distribution_row(expanded)
+
     def begin_resize_preview(self):
         for card in self.cards:
             card.tools.finish()
@@ -472,10 +548,81 @@ class ReviewPlotWall(PlotWall):
         super().begin_resize_preview()
 
     def refresh(self, state, *, rebuild=False):
-        super().refresh(state, rebuild=rebuild)
-        for card in self.cards:
-            card.refresh(state)
+        self.state = state
+        for index, card in enumerate(self.cards):
+            plot = card.plot
+            plot.setXLink(None if state.display.rejected == 'HIDE' or index == 0 else self.plots[0])
+            if rebuild or not plot._ratio_scale or self.in_view(card):
+                previous_ranges = plot.view_box.viewRange()
+                plot.update_state(state, rebuild=rebuild)
+                plot._frame_range_changed = previous_ranges != plot.view_box.viewRange()
+                card.refresh(state, defer_diagnostics=not rebuild)
+                card._pending_state = None
+            else:
+                # Hidden cards retain current mask/selection metadata. Their graphics
+                # catch up before scrolling into view, or in the coalesced quiet phase.
+                card._pending_state = state
+                plot._state = state
+                plot._effective = state.analysis.included_for(plot.key)[plot.rows_shown].copy()
+                plot.preview_rows = frozenset(state.preview.get(plot.key, ()))
+                plot.selected_rows = state.selection
         self.shared_blocks.refresh(state.analysis)
+        if self.cards:
+            self.shared_blocks.set_diagnostics(self.cards[-1].distribution_row.result)
+        self.diagnostic_timer.start()
+        # Present the changed wall before rebuilding the inactive inspector and
+        # export summaries. This also gives the latency check an actual paint
+        # completion boundary, rather than timing only queued update() calls.
+        stack = getattr(self.window(), 'view_stack', None)
+        if self.isVisibleTo(self.window()) and stack is not None and stack.currentWidget() is self:
+            self.viewport().repaint()
+            for card in self.cards:
+                if self.in_view(card):
+                    plot = card.plot
+                    if getattr(plot, '_frame_range_changed', True):
+                        plot.viewport().repaint()
+                    else:
+                        # Axis labels are unchanged for an ordinary interior edit.
+                        rect = plot.mapFromScene(plot.view_box.sceneBoundingRect()).boundingRect()
+                        plot.viewport().repaint(rect)
+            self.framePresented.emit()
+        for card in self.cards:
+            if getattr(card, '_pending_state', None) is not None:
+                card.blocks.refresh(state.analysis)
+
+    def refresh_diagnostics(self):
+        self.diagnostic_timer.stop()
+        if self.state:
+            for card in self.cards:
+                if getattr(card, '_pending_state', None) is not None:
+                    card.plot.update_state(self.state)
+                    card._pending_state = None
+                    card.refresh(self.state)
+                if getattr(card.distribution_row, 'pending', False):
+                    card.refresh(self.state)
+            if self.cards:
+                self.shared_blocks.refresh(self.state.analysis)
+                self.shared_blocks.set_diagnostics(self.cards[-1].distribution_row.result)
+
+    def in_view(self, card):
+        area = QtCore.QRect(QtCore.QPoint(), self.viewport().size())
+        bounds = QtCore.QRect(card.mapTo(self.viewport(), QtCore.QPoint()), card.size())
+        return card.isVisibleTo(self) and area.intersects(bounds)
+
+    def refresh_visible(self, *_args):
+        for card in self.cards:
+            if getattr(card, '_pending_state', None) is not None and self.in_view(card):
+                card.plot.update_state(card._pending_state)
+                card.refresh(card._pending_state)
+                card._pending_state = None
+
+    def plot(self, key):
+        for card in self.cards:
+            if card.plot.key == key and getattr(card, '_pending_state', None) is not None:
+                card.plot.update_state(card._pending_state)
+                card.refresh(card._pending_state)
+                card._pending_state = None
+        return super().plot(key)
 
     def apply_theme(self):
         super().apply_theme()
@@ -520,7 +667,8 @@ class ReviewPlotWall(PlotWall):
         rows = max(1, (len(visible) + columns - 1) // columns)
         spacing = self.grid.spacing()
         available = self.viewport().height()
-        minimum_height = 182 if stacked else CARD_SIZE.minimum.height()
+        base_height = 200 if stacked else CARD_SIZE.minimum.height()
+        minimum_height = base_height + (120 if any(c.row_button.isChecked() and not c.row_button.isHidden() for c in visible) else 0)
         bottom = visible[-1].plot
         if self.shared_blocks.plot is not bottom:
             self._bind_shared_blocks(bottom)
@@ -660,7 +808,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.picker.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.picker.activated.connect(self.select_run)
         self.toolbar.add_control(self.picker, 'Run / fraction', -10)
-        window.mode_bar.setFixedWidth(242)
+        window.mode_bar.setFixedWidth(320)
         window.mode_bar.layout().setContentsMargins(1, 0, 1, 0)
         for button in window.mode_buttons.values():
             button.setMinimumWidth(65)
@@ -682,6 +830,8 @@ class ReviewShell(QtWidgets.QWidget):
             action.triggered.connect(lambda _checked=False, m=mode: window.plot_wall.set_navigation_mode(m))
             self.navigation_actions[mode] = action
         self.options_menu.addSeparator()
+        self.options_menu.addAction('Expand all block distributions', lambda: window.plot_wall.set_distribution_rows(True))
+        self.options_menu.addAction('Collapse all block distributions', lambda: window.plot_wall.set_distribution_rows(False))
         self.options_menu.addAction('Why shared selection?', window.show_shared_selection_help)
         self.options_button.setMenu(self.options_menu)
         self.options_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -949,14 +1099,21 @@ class ReviewShell(QtWidgets.QWidget):
         window = self.owner
         self.sync_wall_controls()
         self.picker.blockSignals(True)
-        self.picker.clear()
+        choices = []
         for fraction in sorted(window.workspace.fractions, key=lambda f: natural_sort_key(f.fraction_id)):
             for element, analysis in (('Pb', fraction.pb), ('U', fraction.u)):
                 if analysis is not None:
-                    self.picker.addItem(f'{fraction.fraction_id} · {element}', (fraction, element))
-                    self.picker.setItemData(self.picker.count() - 1, analysis.run.raw.name, QtCore.Qt.ItemDataRole.ToolTipRole)
-                    if window.current == (fraction, element):
-                        self.picker.setCurrentIndex(self.picker.count() - 1)
+                    choices.append((f'{fraction.fraction_id} · {element}', (fraction, element), analysis.run.raw.name))
+        signature = tuple((label, id(pair[0]), pair[1], tip) for label, pair, tip in choices)
+        if getattr(self, '_picker_signature', None) != signature:
+            self.picker.clear()
+            for label, pair, tip in choices:
+                self.picker.addItem(label, pair)
+                self.picker.setItemData(self.picker.count()-1, tip, QtCore.Qt.ItemDataRole.ToolTipRole)
+            self._picker_signature = signature
+        for index, (_label, pair, _tip) in enumerate(choices):
+            if window.current == pair:
+                self.picker.setCurrentIndex(index)
         self.picker.blockSignals(False)
         if window.current:
             state, reasons = window.workspace.fraction_status(window.current[0])

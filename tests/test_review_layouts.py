@@ -145,7 +145,7 @@ def test_maximise_header_shortcut_and_esc_restore_one_level(wall):
     assert plot_wall.maximised is card
     assert sum(c.isVisible() for c in plot_wall.cards) == 1
     assert card.width() > wall.width() - 100
-    assert card.plot.height() >= card.height() - 64
+    assert card.plot.height() >= card.height() - 64 - card.distribution_row.height()
     QtTest.QTest.keyClick(wall, QtCore.Qt.Key.Key_Escape)
     assert plot_wall.maximised is None and shell.outer_maximised
     QtTest.QTest.keyClick(wall, QtCore.Qt.Key.Key_Escape)
@@ -286,7 +286,7 @@ def test_collapsed_ratios_scroll_and_cycle_axes_align(wall, count, width, height
     viewport = QtCore.QRect(QtCore.QPoint(0, 0), view.viewport().size())
     complete = [c for c in view.cards if viewport.contains(
         QtCore.QRect(c.mapTo(view.viewport(), QtCore.QPoint()), c.size()))]
-    assert len(complete) >= (2 if plot_layout == 'stacked' else 1)
+    assert len(complete) >= 1  # expanded 120 px B rows deliberately show fewer cards
     assert view.verticalScrollBar().maximum() > 0
     assert view.column_count() == (1 if plot_layout == 'stacked' else 2)
     ranges = [p.view_box.viewRange()[0] for p in view.plots]
@@ -447,7 +447,7 @@ def test_local_log_yfit_mswd_and_reset_preserve_shared_cycles(wall, plot_layout)
     card.log_button.click()
     assert plot._log and not other.plot._log
     assert 'ln(' in card.name.text()
-    assert 'MSWD' in card.summary.text()
+    assert 'expected unavailable' in card.summary.text()
     assert 'MSWD of block means' in card.summary.toolTip()
     point = plot.view_box.mapViewToScene(QtCore.QPointF(30, plot.view_box.viewRange()[1][0]))
     QtTest.QTest.mouseDClick(plot.viewport(), QtCore.Qt.MouseButton.LeftButton,

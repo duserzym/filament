@@ -136,3 +136,54 @@ vertical scrolling; Focus fits six ratios without scrolling. Long identities
 and summaries elide with full tooltips. Classic retains its original layout.
 
 See [G1b validation](ui-layout-g1b.md) for captures, area measurements and checks.
+
+## Expected-noise distributions (B + C)
+
+The ratio wall expands a **120 logical pixel** per-block distribution row by
+default. Each KDE and interquartile box uses its block's full cycle span and the
+cycle plot's y range, including local log/inverse display transforms and zoom.
+The row's pink/yellow bands mean **expected** ±2σ/±1σ; the cycle plot retains its
+existing Tripoli empirical bands. Dashed amber lines show the one-pass objective
+cut (4 × expected σ by default). The cut accounts for fitting the GLS centre,
+using the engine's residual variance. No expected bands appear when the model is
+unavailable, and the header gives the reason. The header's 95% spread range is
+the engine's **null acceptance interval**, not a confidence interval.
+
+Each card has a keyboard-focusable **Dist** button and a collapse button.
+Options offers Expand/Collapse all block distributions. Row visibility is saved
+per user and function, separately from scientific selection. Expanded rows
+deliberately show fewer cards, with vertical scrolling. Per-card block chips
+carry numeric spread/drift/two-cluster tooltips; stacked layout also keeps its
+persistent shared block strip. Flags alone never change inclusion.
+
+**Distributions** (View menu / Ctrl+4, or the toolbar segment) opens one ratio.
+Back returns to the wall; the picker and previous/next buttons navigate ratios.
+The upper cycle plot and whole-run histogram/KDE share y coordinates. Teal is
+the expected normal (a mixture of pointwise model widths when noise varies).
+Below are standardized Q–Q residuals and a block table with n, expected spread,
+skew, GLS drift/cycle, a distribution spark and diagnostic flags. Narrow windows
+stack these panels and scroll; the objective panel scrolls independently.
+
+The objective panel offers 4 × expected σ, expected-noise Chauvenet, and the
+explicit 3 × alternative. Scope is always the whole run; the evaluated mapped
+ratios contribute a shared rejection union. Preview highlights the same targets
+in scatter, distributions and Q–Q, and shows before/after n, empirical %SE, GLS
+mean and expected spread for affected ratios. Apply uses the exact engine
+proposal and fingerprint; edits or parameter changes discard it, and a stale
+proposal is refused. View navigation preserves the pending proposal. Discard and
+the existing Undo/Redo/history remain available.
+The ordinary Rules panel lists the objective rules alongside unchanged Tripoli
+choices. Unsupported expected noise disables the objective preview, without
+substituting observed scatter.
+
+Block KDE/path caches invalidate only changed blocks. Offscreen cards catch up
+before scrolling into view. A wall edit paints visible scatter and block rows
+before refreshing other panels; engine diagnostics coalesce in an 80 ms quiet
+phase and say “updating” while pending. Whole-run KDE/Q–Q refresh in a 60 ms
+quiet phase. These delays never modify masks or allow an old preview to apply.
+Qt caches axis rasterization, invalidating it for ticks, theme and geometry.
+
+Reproduce synthetic captures and fit evidence with
+`QT_QPA_PLATFORM=offscreen FILAMENT_BOISE_EXAMPLES=/nonexistent FILAMENT_BSU_SHEETS=/nonexistent .venv/bin/python scripts/capture_distribution_views.py --output /tmp/filament-distribution-shots`.
+The fixture's invented covariance is for UI review only; detector-model
+validation remains in the separate expected-sigma tests.

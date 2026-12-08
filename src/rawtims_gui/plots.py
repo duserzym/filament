@@ -220,6 +220,10 @@ class CyclePlot(RoundedPlotWidget):
         item.hideButtons()
         item.setMenuEnabled(False)
         item.getAxis("left").setWidth(62)
+        # Qt invalidates this raster cache on tick, theme or geometry changes.
+        # Replaying long vector tick labels otherwise dominates a mask edit.
+        for name in ('left', 'bottom'):
+            item.getAxis(name).setCacheMode(QtWidgets.QGraphicsItem.CacheMode.DeviceCoordinateCache)
         self.points = pg.ScatterPlotItem(pxMode=True)
         self.points.setZValue(10)
         self.pinned_points = pg.ScatterPlotItem(pxMode=True, size=CYCLE_POINT_SIZE_PX * (10 / 6), hoverable=True,
@@ -335,14 +339,15 @@ class CyclePlot(RoundedPlotWidget):
         same_points = (not rebuild and getattr(self, '_point_theme', None) == theme.name
                        and np.array_equal(y[shown], self.y_shown)
                        and np.array_equal(self._cycles[shown], self.x_shown))
-        changed = np.flatnonzero((effective != self._effective) | (invalid != self._invalid)) if same_points else None
+        drawn = getattr(self, '_drawn_effective', self._effective)
+        changed = np.flatnonzero((effective != drawn) | (invalid != self._invalid)) if same_points else None
         # Preview, selection and theme redraws must preserve a user's wheel zoom.
         fit_all = state.display.rejected == "INCLUDE" or (state.display.rejected == "Pinned" and state.fit_all)
         refit = (rebuild or fit_all != self._fit_all
                  or not np.array_equal(y[shown], self.y_shown)
                  or not np.array_equal(self._cycles[shown], self.x_shown)
                  or getattr(self, '_rejected_mode', None) != state.display.rejected
-                 or not np.array_equal(effective, self._effective)
+                 or not np.array_equal(effective, drawn)
                  or not np.array_equal(invalid, self._invalid))
         self.rows_shown = np.flatnonzero(shown)
         self.x_shown = self._cycles[shown]
@@ -350,6 +355,7 @@ class CyclePlot(RoundedPlotWidget):
         self.y_display = self.y_shown.copy()
         self._values = values[shown].copy()
         self._effective = effective.copy()
+        self._drawn_effective = effective.copy()
         self._invalid = invalid.copy()
         self._fit_all = fit_all
         self._rejected_mode = state.display.rejected
@@ -593,9 +599,10 @@ class CyclePlot(RoundedPlotWidget):
         self._mean_line.setPen(pg.mkPen(plot.mean, width=1))
 
     def set_selection(self, rows: frozenset[int] | set[int]) -> None:
-        if not rows and not self.selected_rows:
+        if not rows and not getattr(self, '_drawn_selection', self.selected_rows):
             return
         self.selected_rows = frozenset(rows)
+        self._drawn_selection = self.selected_rows
         if not self.selected_rows or not self.rows_shown.size:
             self.ring.setData(x=[], y=[])
             return
@@ -603,9 +610,10 @@ class CyclePlot(RoundedPlotWidget):
         self.ring.setData(x=self.x_shown[mask], y=self.y_display[mask])
 
     def set_preview(self, rows: frozenset[int] | set[int]) -> None:
-        if not rows and not self.preview_rows:
+        if not rows and not getattr(self, '_drawn_preview', self.preview_rows):
             return
         self.preview_rows = frozenset(rows)
+        self._drawn_preview = self.preview_rows
         if not self.preview_rows or not self.rows_shown.size:
             self.preview_points.setData(x=[], y=[])
             return

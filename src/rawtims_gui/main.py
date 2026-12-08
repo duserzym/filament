@@ -104,7 +104,7 @@ INSPECTOR_TABS = ("Stats", "Rules", "Corrections", "Export")
 STEP_TABS = {"Correct": "Corrections", "Export": "Export"}
 REMEMBERED_KEY = "mappings/remembered"
 EXPORT_DIR_KEY = "export/folder"
-PLOT_MODES = {"ratios": "Ratios", "intensities": "Intensities", "table": "Table"}
+PLOT_MODES = {"ratios": "Ratios", "intensities": "Intensities", "table": "Table", "distributions": "Distributions"}
 DEFAULT_SIZE = QtCore.QSize(1280, 800)
 MINIMUM_SIZE = QtCore.QSize(1024, 640)
 GEOMETRY_KEY = "window/geometry"
@@ -830,6 +830,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cycle_table.cycle_model.includeToggled.connect(self._table_include)
         self.view_stack.addWidget(self.plot_wall)
         self.view_stack.addWidget(self.cycle_table)
+        from rawtims_gui.distribution_views import DistributionsWorkspace
+        self.distribution_workspace = DistributionsWorkspace(self)
+        self.view_stack.addWidget(self.distribution_workspace)
         layout.addWidget(self.view_stack, 1)
         self.table_navigation = QtWidgets.QWidget()
         navigation = QtWidgets.QHBoxLayout(self.table_navigation)
@@ -1255,7 +1258,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return {}
         return {key: frozenset(rows) for key, rows in analysis.rule_targets(proposal).items() if rows}
 
-    def _rebuild_view(self) -> None:
+    def _rebuild_view(self, *, keep_preview: bool = False) -> None:
         """New run, mode or function set: rebuild the plots and the table."""
         state = self._state()
         keys = self.plotted_keys()
@@ -1265,7 +1268,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.selection:
             self.cycle_table.select_rows(sorted(self.selection))
         self._fill_function_picker()
-        self._after_edit()
+        self._after_edit(keep_preview=keep_preview)
 
     def _after_edit(self, *, rebuild: bool = False, keep_preview: bool = False) -> None:
         """Everything that shows the analysis follows its current flags. Any edit drops a rule preview."""
@@ -1289,6 +1292,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.warning_chip.setToolTip("\n".join(warnings))
         if hasattr(self, "review_shell"):
             self.review_shell.refresh()
+        if self.plot_mode == 'distributions':
+            self.distribution_workspace.refresh()
 
     def _refresh_legacy_notice(self) -> None:
         analysis = self.analysis
@@ -1416,16 +1421,40 @@ class MainWindow(QtWidgets.QMainWindow):
     def set_plot_mode(self, mode: str) -> None:
         if mode not in PLOT_MODES:
             raise ValueError(mode)
+        was_distributions = self.plot_mode == 'distributions'
         self.plot_mode = mode
-        if mode != "table":
+        if mode == 'distributions':
+            self.plot_kind = 'ratios'
+        if mode not in ("table", 'distributions'):
             self.plot_kind = mode
             if self.focus_key not in self.plotted_keys():
                 self.focus_key = (self.plotted_keys() or [None])[0]
         self.mode_buttons[mode].setChecked(True)
         self.mode_bar.select_checked()
-        self.view_stack.setCurrentWidget(self.cycle_table if mode == "table" else self.plot_wall)
+        self.view_stack.setCurrentWidget(self.distribution_workspace if mode == 'distributions' else self.cycle_table if mode == "table" else self.plot_wall)
         self.table_navigation.setVisible(mode == "table")
-        self._rebuild_view()
+        if hasattr(self, 'review_shell'):
+            if mode == 'distributions' and not was_distributions:
+                self._distribution_inspector_collapsed = self.review_shell.inspector.collapsed
+                self.review_shell.inspector.set_collapsed(True, animate=False, persist=False)
+            elif was_distributions and mode != 'distributions':
+                self.review_shell.inspector.set_collapsed(getattr(self, '_distribution_inspector_collapsed', False), animate=False, persist=False)
+        elif mode == 'distributions' and not was_distributions:
+            self._distribution_classic_panels = (self.rail_panel.isHidden(), self.inspector_panel.isHidden())
+            self.rail_panel.hide()
+            self.inspector_panel.hide()
+        elif was_distributions and mode != 'distributions':
+            hidden = getattr(self, '_distribution_classic_panels', (False, False))
+            self.rail_panel.setVisible(not hidden[0])
+            self.inspector_panel.setVisible(not hidden[1])
+        self._rebuild_view(keep_preview=True)
+        if mode == 'distributions':
+            self.distribution_workspace.open(self.focus_key)
+
+    def open_distributions(self, key=None):
+        if key is not None:
+            self.focus_key = key
+        self.set_plot_mode('distributions')
 
     def set_log_ratio(self, checked: bool) -> None:
         self.log_ratio = bool(checked)
@@ -1542,6 +1571,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _show_selection(self) -> None:
         self.plot_wall.set_selection(frozenset(self.selection))
         self.cycle_table.select_rows(sorted(self.selection))
+        if self.plot_mode == 'distributions' and self.distribution_workspace.plot is not None:
+            self.distribution_workspace.plot.set_selection(frozenset(self.selection))
 
     def _table_selection(self, rows: list[int]) -> None:
         self.selection = set(rows)
@@ -1692,6 +1723,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         params = self.rules_panel.parameters()
         rule = params["rule"]
+        if rule.startswith('expected_'):
+            keys = ([params['ratio_key']] if params['function_set'] == 'one' else
+                    self.plotted_keys() if params['function_set'] == 'plotted' else None)
+            return self.preview_objective(rule, keys)
         names = {"chauvenet": ("chauvenet_probability", "chauvenet_min_n"),
                  "legacy_chauvenet": ("chauvenet_probability",), "legacy_two_sigma": (),
                  "k_sigma": ("k_sigma", "k_sigma_max_iterations")}[rule]
@@ -1721,13 +1756,35 @@ class MainWindow(QtWidgets.QMainWindow):
             f"Preview: {proposal.describe()}. Nothing would be rejected.", 8000)
         return proposal
 
+    def preview_objective(self, rule='expected_sigma_k', keys=None):
+        analysis = self.analysis
+        if analysis is None:
+            return None
+        self.preview = None
+        try:
+            proposal = (analysis.propose_expected_chauvenet(keys) if rule == 'expected_chauvenet' else
+                        analysis.propose_expected_sigma_k(keys, k=3. if rule == 'expected_sigma_3' else 4.))
+        except ValueError as error:
+            self.statusBar().showMessage(str(error), 8000)
+            self._after_edit()
+            return None
+        self.preview = (analysis, proposal)
+        self._after_edit(keep_preview=True)
+        return proposal
+
     def apply_preview(self) -> dict | None:
         """Apply exactly the previewed proposal (recorded in the history; Undo reverts it)."""
         analysis = self.analysis
         proposal = self.current_proposal()
         if analysis is None or proposal is None:
             return None
-        op = analysis.apply_rule(proposal)
+        try:
+            op = analysis.apply_rule(proposal)
+        except ValueError as error:
+            self.preview = None
+            self._after_edit()
+            self.statusBar().showMessage(f'Cannot apply preview: {error}', 8000)
+            return None
         self.preview = None
         self._after_edit()
         self.statusBar().showMessage(f"Applied {proposal.describe()} (Undo reverts it)", 8000)
@@ -2371,6 +2428,10 @@ class MainWindow(QtWidgets.QMainWindow):
         for dialog in self.findChildren(EducationalSession):
             dialog.refresh()
         self.plot_wall.apply_theme()
+        if self.plot_mode == 'distributions':
+            if self.distribution_workspace.plot is not None:
+                self.distribution_workspace.plot.apply_theme()
+            self.distribution_workspace.refresh_heavy()
         self.cycle_table.apply_theme()
         self.fraction_list.set_current(self.current)
         self.stats_panel.update_stats(self.analysis, self.mapping, self.stats_keys())

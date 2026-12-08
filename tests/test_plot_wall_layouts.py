@@ -25,6 +25,7 @@ def viewer(qt_settings_folder, monkeypatch, tmp_path):
     window.show()
     window.open_paths([str(SYNTHETIC_PB)], synchronous=True)
     settle()
+    QtWidgets.QApplication.setActiveWindow(window)
     yield window
     window.unsaved_prompt = lambda _: 'discard'
     window.close()
@@ -73,7 +74,7 @@ def test_stacked_axis_shared_strip_and_linked_pan_from_every_plot(viewer):
     wall = viewer.plot_wall
     assert wall.plot_layout == 'stacked' and wall.column_count() == 1
     assert wall.shared_blocks is viewer.block_header
-    assert [s for s in wall.findChildren(SharedBlocks) if s.isVisibleTo(wall)] == [wall.shared_blocks]
+    assert {s for s in wall.findChildren(SharedBlocks) if s.isVisibleTo(wall)} == {wall.shared_blocks, *(c.blocks for c in wall.cards)}
     assert wall.shared_blocks.isVisibleTo(viewer)
     for index, plot in enumerate(wall.plots):
         axis = plot.getPlotItem().getAxis('bottom')

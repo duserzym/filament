@@ -75,22 +75,24 @@ substitute a similarly named acquisition.
 
 ## Review the plots
 
-Choose **Ratios**, **Intensities**, or **Table** in the top bar. Use **Functions** to
-choose what you plot. Each plot shows its mean, 1σ % SE, accepted count and block
-MSWD. Filled points are used; hollow red points are excluded; crosses are invalid.
+Choose **Ratios**, **Intensities**, **Table**, or **Distributions** in the top bar. Use **Functions** to
+choose what you plot. Ratio headers show mean, 1σ % SE, accepted count and spread
+relative to expected noise, with its 95% verdict or an unavailable reason. The
+Stats inspector still gives the empirical block MSWD. Filled points are used; hollow red points are excluded; crosses are invalid.
 The line is the mean, and the bands show SE, 1σ and 2σ.
 
 The wall’s **Stacked | Auto-fit** switch (also in **View**) remembers your choice.
 Stacked is the default: full-width plots share cycle labels on the bottom plot
-and one block strip below the wall. Auto-fit chooses columns from the available
-width, with a block strip per card. Both scroll vertically when needed; switching
+and a persistent block strip below the wall. Expanded distribution rows also have
+per-card block chips. Auto-fit chooses columns from the available
+width. Both scroll vertically when needed; switching
 keeps your selections, masks and plot state.
 
 The light and dark themes use the lab suite's quiet surfaces and filament accent.
 Light is the default. Choose **View > Theme > Dark** for dark mode or
 **View > Theme > System** to follow the operating system. Existing automatic
 theme preferences reset to light once; an explicit dark choice is retained.
-Ratios / Intensities / Table form a segmented view switch; inspector tabs use an
+Ratios / Intensities / Table / Distributions form a segmented view switch; inspector tabs use an
 underline, and the numbered workflow rail connects the existing steps. Undo,
 Redo and Reset keep their short text labels, with the full action as tooltip and
 accessible name. **Save contract CSV…** is the filled primary action in Export.
@@ -143,6 +145,68 @@ Choose **Stats** in the inspector. Select a function under **Blocks of** to see 
 block means, SE, % SE and accepted counts. Double-click a row to toggle its block.
 The weighted block mean and **MSWD of block means** are diagnostics. The fraction
 export continues to use the cycle mean, even when you inspect block statistics.
+
+## Review expected-noise distributions
+
+The expanded **Blocks** row below each ratio shows a distribution for every block,
+aligned to its cycles and using the same y range as the plot. A violin outlines
+the block KDE; its small box marks the interquartile range and median. The row's
+pink/yellow background is **expected ±2σ / ±1σ**, rather than the empirical bands
+in the cycle plot. Dashed amber lines mark the objective cut, initially **4 ×
+expected σ**. This is a one-pass whole-run criterion with a fitted GLS centre;
+its residual variance accounts for fitting that centre.
+
+An amber block or chip badge means extra spread, drift, or exploratory evidence
+for two clusters. Hover the chip for the measured numbers. These are review
+flags: they never exclude a block. The 95% spread verdict compares √MSWD with
+the clean-run null acceptance interval; it is not an uncertainty interval on
+intrinsic scatter. The mixture check needs at least 50 retained cycles per block,
+so short blocks can show spread/drift without a two-cluster flag.
+
+Collapse a row with **▾**, or use **Options > Collapse all block distributions**.
+The app remembers this display choice. Expanded rows get 120 pixels of height;
+scroll to review other ratios.
+
+Choose a card's **Dist** button or **Distributions** (View menu / Ctrl+4) for a
+larger workspace. Use **← Ratios wall**, the ratio picker, and **‹ / ›** to navigate.
+The cycle plot shares its y axis with the whole-run histogram/KDE. Teal shows
+expected counting noise. The lower Q–Q plot compares standardized residuals
+with expected normal quantiles; the table lists each block's n, expected spread,
+skew, drift per cycle, distribution and flags. Click a table row to highlight
+its cycles; double-click toggles the block's shared inclusion. At smaller window
+sizes the lower panels stack and scroll, while the filter panel scrolls separately.
+
+The **Objective filter** defaults to **4 × expected σ**. Alternatives are
+**Chauvenet (expected σ)** and the explicit **3 × expected σ** option. These differ
+from the existing empirical Tripoli rules, which remain in Rules. Objective
+scope is the whole run: all evaluated mapped ratios contribute a shared rejection
+union. This is a per-ratio criterion, not family-wise error control.
+
+1. Choose **Preview**. Nothing is excluded yet. Amber squares identify the same
+   proposed cycles in the scatter, block row, run distribution and Q–Q views.
+2. Read the before → after numbers for all affected ratios: cycles used,
+   empirical %SE, GLS mean and spread relative to expected noise. Filtering can
+   also change distributions in ratios that did not flag those cycles themselves.
+3. Choose **Apply** to record exactly that proposal, or **Discard**. The history
+   records the rule and its targets. **Undo** restores the selection.
+
+An edit or rule change discards a preview. Apply also checks its engine
+fingerprint and refuses a stale proposal. You can switch between the wall and
+Distributions without losing the pending preview. During a rapid edit, “updating expected
+diagnostics” marks a short pending refresh; masks and visible points update first.
+
+If acquisition/calibration inputs are unsupported or missing, the header says
+**expected unavailable** with the reason. The block distributions remain useful,
+but expected bands, Q–Q residuals and objective filtering are unavailable. The
+app never treats observed scatter as a substitute expected width. Opening a run
+still applies no filter. See [expected-noise assumptions](expected-sigma.md).
+
+The following captures contain invented data and explicitly synthetic covariance;
+they demonstrate the UI, not instrument calibration or model validation.
+
+![Synthetic wall with per-block distributions](guide/distributions-wall.png)
+
+![Synthetic Distributions workspace with a pending preview](guide/distributions-workspace.png)
 
 ## Check acquisition information
 
