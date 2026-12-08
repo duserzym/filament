@@ -207,7 +207,47 @@ def test_fit_and_keyboard_names(window, theme, width, height):
     assert c.panel.width() <= c.panel.parentWidget().width()
     assert c.content.width() <= c.content.parentWidget().width()
     assert c.plot.width() >= 160 and c.histogram.width() >= 120
+    for title, hint in ((c.qq_title, c.qq_subtitle), (c.table_title, c.table_hint)):
+        assert title.width() >= title.minimumSizeHint().width()
+        assert hint.width() >= hint.minimumSizeHint().width()
+        assert not title.geometry().intersects(hint.geometry())
+    option = QtWidgets.QStyleOptionComboBox()
+    c.rule.initStyleOption(option)
+    field = c.rule.style().subControlRect(
+        QtWidgets.QStyle.ComplexControl.CC_ComboBox, option,
+        QtWidgets.QStyle.SubControl.SC_ComboBoxEditField, c.rule)
+    for index in range(c.rule.count()):
+        assert c.rule.fontMetrics().horizontalAdvance(c.rule.itemText(index)) <= field.width()
+        assert c.rule.itemData(index, QtCore.Qt.ItemDataRole.ToolTipRole)
     c.next.setFocus()
     old = c.key
     QtTest.QTest.keyClick(c.next, QtCore.Qt.Key.Key_Space)
     assert c.key != old
+
+
+def test_preview_comparison_tracks_theme_without_recalculating(window, monkeypatch):
+    from rawtims_gui.plot_palette import plot_palette
+    import rawtims_gui.distribution_views as views
+
+    window.open_distributions()
+    window.preview_objective()
+    c = window.distribution_workspace
+    c.refresh_heavy()
+    proposal = window.current_proposal()
+    text = c.comparison.text()
+    masks = window.analysis.effective.copy()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Changing theme must reuse the staged comparison values')
+
+    monkeypatch.setattr(views, 'PrecisionCache', unexpected)
+    for theme in ('dark', 'light'):
+        window.set_theme(theme)
+        settle()
+        assert window.current_proposal() is proposal
+        assert c.comparison.text() == text
+        np.testing.assert_array_equal(window.analysis.effective, masks)
+        pal = plot_palette()
+        assert pal.background in c.comparison.card.styleSheet()
+        key_label = c.comparison.grid.itemAtPosition(2, 0).widget()
+        assert pal.text in key_label.styleSheet()

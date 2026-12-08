@@ -139,39 +139,49 @@ See [G1b validation](ui-layout-g1b.md) for captures, area measurements and check
 
 ## Expected-noise distributions (B + C)
 
+Each ratio card uses a calm two-line header: ratio title, Pass/Attention/Unavailable
+status chip, quiet icon controls, and paired **Dist** / collapse toggles above the
+readout (mean ± 1σ % SE, n, and expected spread with its 95% null acceptance interval).
 The ratio wall expands a **120 logical pixel** per-block distribution row by
 default. Each KDE and interquartile box uses its block's full cycle span and the
 cycle plot's y range, including local log/inverse display transforms and zoom.
-The row's pink/yellow bands mean **expected** ±2σ/±1σ; the cycle plot retains its
-existing Tripoli empirical bands. Dashed amber lines show the one-pass objective
-cut (4 × expected σ by default). The cut accounts for fitting the GLS centre,
-using the engine's residual variance. No expected bands appear when the model is
-unavailable, and the header gives the reason. The header's 95% spread range is
-the engine's **null acceptance interval**, not a confidence interval.
+Soft pink/yellow bands show **expected** ±2σ/±1σ around the expected mean line; the
+cycle plot retains its existing Tripoli empirical bands. Dashed amber lines show the
+one-pass objective cut (4 × expected σ by default), using the engine's residual
+variance. The row's top strip includes the expected-band, cut, and flag glyph key
+(`!` spread, `↗` drift, `⋮` 2 clusters), and flagged columns show an amber tint and
+compact spread badge. No expected bands appear when the model is unavailable, and
+the header gives the reason. The 95% spread range is the engine's **null acceptance
+interval**, not a confidence interval.
 
 Each card has a keyboard-focusable **Dist** button and a collapse button.
 Options offers Expand/Collapse all block distributions. Row visibility is saved
 per user and function, separately from scientific selection. Expanded rows
 deliberately show fewer cards, with vertical scrolling. Per-card block chips
-carry numeric spread/drift/two-cluster tooltips; stacked layout also keeps its
-persistent shared block strip. Flags alone never change inclusion.
+highlight flagged blocks in amber and carry numeric spread/drift/two-cluster
+tooltips; stacked layout also keeps its labeled **Shared** block bar pinned below
+the viewport. Flags alone never change inclusion.
 
 **Distributions** (View menu / Ctrl+4, or the toolbar segment) opens one ratio.
-Back returns to the wall; the picker and previous/next buttons navigate ratios.
-The upper cycle plot and whole-run histogram/KDE share y coordinates. Teal is
-the expected normal (a mixture of pointwise model widths when noise varies).
-Below are standardized Q–Q residuals and a block table with n, expected spread,
-skew, GLS drift/cycle, a distribution spark and diagnostic flags. Narrow windows
-stack these panels and scroll; the objective panel scrolls independently.
+Back returns to the wall; the picker and previous/next buttons navigate ratios,
+paired with a Pass/Attention/Unavailable status chip. Inside the upper card, the
+cycle plot and whole-run histogram/KDE share y coordinates, with a single-line
+visual legend below. Teal marks the expected normal (a mixture of pointwise model
+widths when noise varies). Below, aligned cards hold the standardized Q–Q plot and
+the per-block diagnostics table (n, expected spread, skew, GLS drift/cycle, inline
+distribution spark, and status chips). Narrow windows stack these cards and scroll;
+the objective panel scrolls independently.
 
-The objective panel offers 4 × expected σ, expected-noise Chauvenet, and the
-explicit 3 × alternative. Scope is always the whole run; the evaluated mapped
-ratios contribute a shared rejection union. Preview highlights the same targets
-in scatter, distributions and Q–Q, and shows before/after n, empirical %SE, GLS
-mean and expected spread for affected ratios. Apply uses the exact engine
-proposal and fingerprint; edits or parameter changes discard it, and a stale
-proposal is refused. View navigation preserves the pending proposal. Discard and
-the existing Undo/Redo/history remain available.
+The objective panel structures Rule, Cut, and Scope as labelled controls alongside a
+tinted Expected 1σ summary card. It offers 4 × expected σ, expected-noise Chauvenet,
+and the explicit 3 × alternative. Scope is always the whole run; the evaluated mapped
+ratios contribute a shared rejection union. Preview highlights the same targets in
+scatter, distributions, and Q–Q, shows a collapsible staged cycle list, and lists
+before→after n, empirical %SE, GLS mean, and expected spread for all affected ratios
+in a compact table. Apply uses the exact engine proposal and fingerprint; edits or
+parameter changes discard it, and a stale proposal is refused. View navigation
+preserves the pending proposal. Discard and the existing Undo/Redo/history remain
+available.
 The ordinary Rules panel lists the objective rules alongside unchanged Tripoli
 choices. Unsupported expected noise disables the objective preview, without
 substituting observed scatter.

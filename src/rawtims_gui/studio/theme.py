@@ -39,6 +39,8 @@ class ThemeSpec:
     accent_strong: str
     success: str
     success_soft: str
+    warn: str
+    warn_soft: str
     plot_background: str
     axis_text: str
     axis_line: str
@@ -65,6 +67,7 @@ THEMES: dict[str, ThemeSpec] = {
         accent="#a35746", accent_soft="rgba(163,87,70,0.12)",
         accent_hover="rgba(163,87,70,0.18)", accent_strong="#8b493b",
         success="#1d8a5b", success_soft="rgba(29,138,91,0.12)",
+        warn="#a96800", warn_soft="rgba(169,104,0,0.13)",
         plot_background="#ffffff", axis_text="#556172", axis_line="#e6e9ef",
         grid_alpha=0.55, shadow_light="#ffffff", shadow_dark="#1f2d50",
         on_accent="#ffffff", glass="rgba(255,255,255,0.72)",
@@ -80,6 +83,7 @@ THEMES: dict[str, ThemeSpec] = {
         accent="#e6a392", accent_soft="rgba(230,163,146,0.16)",
         accent_hover="rgba(230,163,146,0.24)", accent_strong="#efbcaf",
         success="#56d364", success_soft="rgba(86,211,100,0.12)",
+        warn="#e3b341", warn_soft="rgba(227,179,65,0.15)",
         plot_background="#121926", axis_text="#a3aec0", axis_line="#263043",
         grid_alpha=0.55, shadow_light="#ffffff", shadow_dark="#000000",
         on_accent="#0c111b", glass="rgba(22,29,43,0.82)",
@@ -450,6 +454,40 @@ def _stylesheet(theme: ThemeSpec) -> str:
     #SaveContract:hover {{ background: {theme.accent_strong}; }}
     #SaveContract:disabled {{ background: {theme.surface_soft}; color: {theme.faint}; border-color: {theme.input_border}; }}
     #FloatingPlotTools {{ background: {theme.surface}; border: 1px solid {theme.input_border}; border-radius: 7px; }}
+    QToolButton[quietIcon="true"] {{
+        background: transparent; border: 1px solid transparent; border-radius: 5px;
+        padding: 0; min-width: 0; min-height: 0; color: {theme.muted}; font-weight: 500;
+    }}
+    QToolButton[quietIcon="true"]:hover {{ background: {theme.row_hover}; border-color: {theme.input_border}; color: {theme.text}; }}
+    QToolButton[quietIcon="true"]:checked {{ background: {theme.accent_soft}; border-color: {theme.accent}; color: {theme.accent}; }}
+    QToolButton[quietIcon="true"]:focus {{ border-color: {theme.accent}; }}
+    QToolButton[chipToggle="true"] {{
+        background: {theme.input_bg}; border: 1px solid {theme.input_border}; border-radius: 5px;
+        padding: 0 5px; min-width: 0; min-height: 0; color: {theme.text}; font-weight: 600;
+    }}
+    QToolButton[chipToggle="true"]:hover {{ background: {theme.row_hover}; border-color: {theme.accent}; }}
+    QToolButton[chipToggle="true"]:checked {{ background: {theme.accent_soft}; border-color: {theme.accent}; color: {theme.accent}; }}
+    QToolButton[chipToggle="true"]:focus {{ border-color: {theme.accent}; }}
+    QFrame[distCard="true"] {{
+        background: {theme.plot_background}; border: 1px solid {theme.axis_line}; border-radius: 10px;
+    }}
+    #DistributionObjectivePanel {{
+        background: {theme.surface}; border: 1px solid {theme.axis_line}; border-radius: 10px;
+    }}
+    #DistributionFormLabel {{ color: {theme.muted}; font-size: 12px; font-weight: 500; }}
+    #DistributionFormField {{
+        background: {theme.input_bg}; border: 1px solid {theme.input_border}; border-radius: 7px;
+        padding: 4px 9px; color: {theme.text}; font-size: 12px;
+    }}
+    #DistributionSectionHeading {{ color: {theme.text}; font-size: 13px; font-weight: 600; }}
+    #DistributionSubtleHint {{ color: {theme.muted}; font-size: 11px; }}
+    #DistributionDivider {{ background: {theme.axis_line}; border: none; }}
+    #DistributionCyclesToggle {{
+        background: transparent; border: none; padding: 2px 0; min-width: 0; min-height: 0;
+        color: {theme.warn}; font-size: 11px; font-weight: 600; text-align: left;
+    }}
+    #DistributionCyclesToggle:hover {{ text-decoration: underline; }}
+    #DistributionCyclesToggle:focus {{ border: 1px solid {theme.accent}; border-radius: 4px; }}
     QScrollBar:vertical {{ background: transparent; width: 8px; margin: 4px 1px; }}
     QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 1px 4px; }}
     QScrollBar::handle {{ background: {theme.accent_hover}; border: none; border-radius: 3px; }}

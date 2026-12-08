@@ -12,7 +12,7 @@ from rawtims_gui.plots import PlotWall, format_number
 from rawtims_gui.studio.naming import natural_sort_key
 from rawtims_gui.studio.review_toolbar import ReviewToolbar
 from rawtims_gui.studio.splitters import StudioSplitter, _SplitterHandle
-from rawtims_gui.studio.theme import active_theme
+from rawtims_gui.studio.theme import active_theme, theme_color
 from rawtims_gui.studio.widgets import (
     ElidedLabel,
     SegmentButton,
@@ -153,9 +153,10 @@ class SharedBlocks(QtWidgets.QWidget):
     blockClicked = QtCore.Signal(int)
     rangeRequested = QtCore.Signal(list)
 
-    def __init__(self, plot=None):
+    def __init__(self, plot=None, *, shared_bar=False):
         super().__init__()
         self.plot = plot
+        self.shared_bar = shared_bar
         self.setObjectName('SharedBlocks')
         self.setFixedHeight(18)
         self.setMinimumWidth(0)
@@ -163,9 +164,32 @@ class SharedBlocks(QtWidgets.QWidget):
         self.analysis = None
         self.anchor = None
         self.drag = None
+        self._left_edge = 0.0
+        self._block_included = {}
+        self._base_tips = {}
+        self._base_names = {}
         if plot is not None:
             plot.view_box.sigRangeChanged.connect(self.align_axis)
             plot.view_box.sigResized.connect(self.align_axis)
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        palette = plot_palette()
+        if self.shared_bar:
+            painter.fillRect(self.rect(), theme_color(palette.surfaceSubtle))
+            painter.setPen(theme_color(palette.axisLine))
+            painter.drawLine(0, 0, self.width(), 0)
+        gutter = int(self._left_edge) - 6
+        if gutter >= 32:
+            font = QtGui.QFont(painter.font())
+            font.setPointSizeF(7.5)
+            font.setWeight(QtGui.QFont.Weight.DemiBold if self.shared_bar else QtGui.QFont.Weight.Normal)
+            painter.setFont(font)
+            painter.setPen(theme_color(palette.muted))
+            label = 'Shared' if self.shared_bar else 'Blocks'
+            painter.drawText(QtCore.QRect(2, 0, gutter, self.height()),
+                             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter, label)
+        painter.end()
 
     def align_axis(self, *_args):
         if self.analysis is None or self.plot is None:
@@ -174,23 +198,51 @@ class SharedBlocks(QtWidgets.QWidget):
         offset = self.mapFromGlobal(self.plot.viewport().mapToGlobal(QtCore.QPoint())).x()
         left = offset + vb.mapViewToScene(QtCore.QPointF(vb.viewRange()[0][0], 0)).x()
         right = left + vb.width()
+        self._left_edge = left
         for block, cell in self.cells.items():
             cycles = self.plot._cycles[self.analysis.run.block == block]
             x0 = offset + vb.mapViewToScene(QtCore.QPointF(float(cycles.min())-.5, 0)).x()
             x1 = offset + vb.mapViewToScene(QtCore.QPointF(float(cycles.max())+.5, 0)).x()
             start, end = round(max(left, x0)), round(min(right, x1))
-            cell.setGeometry(start, 0, max(0, end-start), 18)
+            span = end - start
+            gap = (1 if span >= 10 else 0) if self.shared_bar else (2 if span >= 14 else 1 if span >= 8 else 0)
+            cell.setGeometry(start, 0, max(0, span - gap), 18)
             cell.setVisible(end > start)
+        self.update()
+
+    def _cell_style(self, included, flagged=False):
+        theme = active_theme()
+        palette = plot_palette(theme)
+        radius = 3 if self.shared_bar else 4
+        if not included:
+            fg, bg, border, weight = palette.excluded, palette.blockOff, palette.axisLine, 'normal'
+        elif flagged and not self.shared_bar:
+            fg, bg, border, weight = palette.preview, palette.previewSoft, palette.previewBorder, '600'
+        elif self.shared_bar:
+            fg, bg, border, weight = palette.axisText, palette.background, palette.axisLine, 'normal'
+        else:
+            fg, bg, border, weight = palette.text, palette.chipBg, palette.axisLine, '500'
+        return (f'QToolButton {{ padding: 0; min-width: 0; min-height: 0; font-size: 9.5px; font-weight: {weight}; '
+                f'color: {fg}; background: {bg}; border: 1px solid {border}; border-radius: {radius}px; }} '
+                f'QToolButton:hover {{ border-color: {theme.accent}; }} '
+                f'QToolButton:pressed, QToolButton:focus {{ background: {theme.accent_soft}; border-color: {theme.accent}; }}')
 
     def set_diagnostics(self, result):
-        from rawtims_gui.distribution_views import flag_text
+        from rawtims_gui.distribution_views import flag_glyph, flag_text
         for block, cell in self.cells.items():
             stats = result.blocks.get(block) if result else None
-            glyph = ' ↗' if stats and 'drift' in stats.flags else ' ⋮' if stats and 'two_clusters' in stats.flags else ' !' if stats and stats.flags else ''
-            cell.setText(str(block) + glyph)
+            glyph = flag_glyph(stats)
+            cell.setText(f'{block} {glyph}' if glyph else str(block))
+            base_tip = self._base_tips.get(block, cell.toolTip())
+            base_name = self._base_names.get(block, cell.accessibleName())
             if stats:
-                cell.setToolTip(cell.toolTip() + '\n' + flag_text(stats) + '\nFlags are diagnostic only; never automatic block rejection.')
-                cell.setAccessibleName(cell.accessibleName() + '; ' + flag_text(stats))
+                cell.setToolTip(base_tip + '\n' + flag_text(stats) + '\nFlags are diagnostic only; never automatic block rejection.')
+                cell.setAccessibleName(base_name + '; ' + flag_text(stats))
+            else:
+                cell.setToolTip(base_tip)
+                cell.setAccessibleName(base_name)
+            included = self._block_included.get(block, True)
+            set_style(cell, self._cell_style(included, flagged=bool(stats and stats.flags)))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -249,22 +301,21 @@ class SharedBlocks(QtWidgets.QWidget):
             return
         columns = [analysis.index(k) for k in analysis.group_keys]
         effective = analysis.effective[:, columns].all(axis=1) if columns else np.ones(analysis.n_cycles, dtype=bool)
-        theme = active_theme()
-        palette = plot_palette(theme)
         for block, included in zip(blocks, analysis.block_included):
             rows = analysis.run.block == block
             used, total = int(effective[rows].sum()), int(rows.sum())
             cell = self.cells[block]
+            self._block_included[block] = bool(included)
             cell.setChecked(bool(included))
-            cell.setAccessibleName(f'Block {block}: {used}/{total} cycles used')
+            base_name = f'Block {block}: {used}/{total} cycles used'
+            self._base_names[block] = base_name
+            cell.setAccessibleName(base_name)
             cycles = ', '.join(str(int(c)) for c in analysis.run.cycle[rows])
-            cell.setToolTip(f'Block {block} · cycles {cycles}\n{used}/{total} used across shared ratios. '
-                            'Click / Space: toggle · Shift-click / drag: block range · ← →: move')
-            set_style(cell, f'QToolButton {{ padding: 0; min-width: 0; min-height: 0; font-size: 9px; '
-                      f'color: {palette.axisText if included else palette.excluded}; '
-                      f'background: {palette.background if included else palette.blockOff}; '
-                      f'border: 1px solid {palette.axisLine}; border-radius: 2px; }} '
-                      f'QToolButton:pressed, QToolButton:focus {{ background: {theme.accent_soft}; border-color: {theme.accent}; }}')
+            base_tip = (f'Block {block} · cycles {cycles}\n{used}/{total} used across shared ratios. '
+                        'Click / Space: toggle · Shift-click / drag: block range · ← →: move')
+            self._base_tips[block] = base_tip
+            cell.setToolTip(base_tip)
+            set_style(cell, self._cell_style(bool(included), flagged=False))
         self.align_axis()
 
 
@@ -282,21 +333,23 @@ class RatioCard(QtWidgets.QFrame):
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(0)
         self.header = PanelHeader()
-        self.header.setFixedHeight(38)
+        self.header.setFixedHeight(36)
         plot.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Expanding)
         header = QtWidgets.QGridLayout(self.header)
-        header.setContentsMargins(4, 0, 0, 0)
-        header.setSpacing(4)
+        header.setContentsMargins(6, 1, 2, 1)
+        header.setHorizontalSpacing(4)
+        header.setVerticalSpacing(0)
         self.name = ElidedLabel(plot.key)
         self.name.setMinimumWidth(0)
         self.name.setToolTip(plot.key)
-        self.name.setStyleSheet('font-size: 11px; font-weight: 600;')
-        header.addWidget(self.name, 0, 0)
+        self.name.setStyleSheet('font-size: 12.5px; font-weight: 600;')
+        self.status_chip = QtWidgets.QLabel()
+        self.status_chip.setFixedHeight(17)
+        self.status_chip.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.status_chip.hide()
         self.summary = ElidedLabel('')
         self.summary.setMinimumWidth(0)
-        self.summary.setStyleSheet('font-size: 11px;')
-        self.summary.setStyleSheet('font-size: 10px;')
-        header.setColumnStretch(0, 1)
+        self.summary.setStyleSheet('font-size: 10.5px;')
         self.log_button = tool('ln', f'Log scale for {plot.key}', self.toggle_log)
         self.log_button.setToolTip(f'Tripoli: Toggle ratio / logRatio for {plot.key} (display only)')
         self.log_button.setCheckable(True)
@@ -309,15 +362,12 @@ class RatioCard(QtWidgets.QFrame):
         self.chauvenet_button = tool('Ch', f'Tripoli: Chauvenet evaluated on {plot.key}; rejections stay shared. Preview then Apply in Rules',
                                      lambda: self.window().review_shell.show_ratio_chauvenet(plot.key))
         self.max_button = tool('⤢', f'Maximise / restore {plot.key}', lambda: maximise(self))
-        self.max_button.setFixedSize(22, 22)
-        self.max_button.setStyleSheet('QToolButton { padding: 0; font-size: 16px; }')
-        self.header_buttons = (self.log_button, self.fit_button, self.restore_button,
-                               self.sculpt_button, self.chauvenet_button, self.max_button)
-        for column, button in enumerate(self.header_buttons, 1):
-            button.setFixedSize(20, 20)
-            button.setStyleSheet('QToolButton { padding: 0; min-width: 0; min-height: 0; font-size: 11px; }')
-            header.addWidget(button, 0, column)
-        header.addWidget(self.summary, 1, 0, 1, len(self.header_buttons) + 1)
+        for button in (self.log_button, self.fit_button, self.restore_button,
+                       self.sculpt_button, self.chauvenet_button, self.max_button):
+            button.setProperty('quietIcon', True)
+            button.setFixedSize(20, 19)
+            button.setStyleSheet('QToolButton { font-size: 11px; }')
+        self.max_button.setStyleSheet('QToolButton { font-size: 13px; }')
         self.header.doubleClicked.connect(lambda: maximise(self))
         layout.addWidget(self.header)
         layout.addWidget(plot, 1)
@@ -326,14 +376,18 @@ class RatioCard(QtWidgets.QFrame):
         layout.addWidget(self.distribution_row)
         self.distributions_button = tool('Dist', f'Open Distributions workspace for {plot.key}',
                                          lambda: self.window().open_distributions(plot.key))
-        self.distributions_button.setFixedSize(34, 20)
+        self.distributions_button.setProperty('chipToggle', True)
+        self.distributions_button.setFixedSize(36, 19)
         self.row_button = tool('▾', f'Expand / collapse block distributions for {plot.key}', self.toggle_distribution_row)
+        self.row_button.setProperty('chipToggle', True)
         self.row_button.setCheckable(True)
-        self.row_button.setFixedSize(20, 20)
+        self.row_button.setFixedSize(20, 19)
         for button in (self.distributions_button, self.row_button):
             button.setParent(self.header)
-            button.setStyleSheet('QToolButton { padding: 0; min-width: 0; min-height: 0; font-size: 10px; }')
-        self.header_buttons = (*self.header_buttons[:-1], self.distributions_button, self.row_button, self.max_button)
+            button.setStyleSheet('QToolButton { font-size: 10px; }')
+        self.header_buttons = (self.log_button, self.fit_button, self.restore_button,
+                               self.sculpt_button, self.chauvenet_button,
+                               self.distributions_button, self.row_button, self.max_button)
         settings = getattr(self.window(), 'settings', None)
         expanded = settings.value(f'distributions/rows/{plot.key}',
                                   settings.value('distributions/rows/all', True, type=bool), type=bool) if settings else True
@@ -342,6 +396,7 @@ class RatioCard(QtWidgets.QFrame):
         self.distribution_row.setVisible(expanded)
         self.blocks = SharedBlocks(plot)
         layout.addWidget(self.blocks)
+        self.set_stacked(True)
         self.blocks.blockClicked.connect(lambda block: self.window().toggle_block(block))
         self.blocks.rangeRequested.connect(lambda blocks: self.window().toggle_block_range(blocks))
         from rawtims_gui.studio.plot_tools import PlotTools
@@ -368,16 +423,17 @@ class RatioCard(QtWidgets.QFrame):
     def set_stacked(self, stacked):
         """Reposition the existing header widgets without rebuilding the plot."""
         header = self.header.layout()
-        for widget in (self.name, self.summary, *self.header_buttons):
+        for widget in (self.name, self.status_chip, self.summary, *self.header_buttons):
             header.removeWidget(widget)
-        self.header.setFixedHeight(24 if stacked else 38)
+        self.header.setFixedHeight(36)
         header.addWidget(self.name, 0, 0)
-        header.addWidget(self.summary, 0 if stacked else 1, 1 if stacked else 0,
-                         1, 1 if stacked else len(self.header_buttons) + 1)
-        for column, button in enumerate(self.header_buttons, 2 if stacked else 1):
+        header.addWidget(self.status_chip, 0, 1)
+        for column, button in enumerate(self.header_buttons, 2):
             header.addWidget(button, 0, column)
+        header.addWidget(self.summary, 1, 0, 1, len(self.header_buttons) + 2)
         header.setColumnStretch(0, 1)
-        header.setColumnStretch(1, 3 if stacked else 0)
+        header.setColumnStretch(1, 0)
+        header.setColumnStretch(2, 0)
         self.blocks.setVisible(True)
 
     def eventFilter(self, watched, event):
@@ -411,11 +467,11 @@ class RatioCard(QtWidgets.QFrame):
         self.name.setText(name)
         mswd = format_number(state.analysis.block_weighted_mean(self.plot.key, convention="standard").mswd, 3)
         mswd_label = 'source MSWD' if self.plot._inverted else 'MSWD'
-        self.summary.setText(f'{mean} ± {se}% SE · n {stats.n_used}/{stats.n_total} · {mswd_label} {mswd}')
+        self.summary.setText(f'{mean} ± {se}% SE    n {stats.n_used}/{stats.n_total}    {mswd_label} {mswd}')
         self.summary.setVisible(state.display.stats)
         if state.display.frozen:
-            self.name.setText(name + ' · Frozen statistics')
-            self.summary.setText(f'{mean} ± {se}% SE · n {stats.n_used}/{stats.n_total} · Frozen; inspector/export stay current')
+            self.name.setText(name + ' — Frozen statistics')
+            self.summary.setText(f'{mean} ± {se}% SE    n {stats.n_used}/{stats.n_total}    Frozen; inspector/export stay current')
         detail = f'{name}: mean {mean}, {se}% SE (1σ), n {stats.n_used}/{stats.n_total}'
         self.summary.setToolTip(detail + ('; Frozen statistics; inspector/export stay current' if state.display.frozen
                                          else f'; {mswd_label} of block means {mswd}'))
@@ -427,8 +483,9 @@ class RatioCard(QtWidgets.QFrame):
         self.distributions_button.setVisible(ratio)
         self.row_button.setVisible(ratio)
         self.distribution_row.setVisible(ratio and self.row_button.isChecked())
+        palette = plot_palette()
         if ratio:
-            from rawtims_gui.distribution_views import diagnostics, verdict
+            from rawtims_gui.distribution_views import diagnostics, status_chip_style, verdict_metric, verdict_state
             identity = (id(state.analysis), id(state.analysis.values), id(state.analysis.expected_sigma()))
             mask = state.analysis.included_for(self.plot.key).tobytes()
             pending = (defer_diagnostics and getattr(self, '_diagnostic_identity', None) == identity
@@ -440,17 +497,35 @@ class RatioCard(QtWidgets.QFrame):
                 self._diagnostic_identity, self._diagnostic_mask = identity, mask
             self.distribution_row.pending = pending
             self.distribution_row.refresh(state, result, reason)
-            expected = 'updating expected diagnostics…' if pending else verdict(result.run) if result else 'expected unavailable — ' + reason
+            if pending:
+                expected = 'updating expected diagnostics…'
+                self.status_chip.setText('Updating…')
+                set_style(self.status_chip, status_chip_style('neutral', palette))
+                self.status_chip.setVisible(not state.display.frozen)
+            elif result:
+                expected = verdict_metric(result.run)
+                chip_state, chip_label = verdict_state(result.run)
+                self.status_chip.setText(('✓ ' if chip_state == 'ok' else '⚠ ' if chip_state == 'warn' else '') + chip_label)
+                set_style(self.status_chip, status_chip_style(chip_state, palette))
+                self.status_chip.setVisible(not state.display.frozen)
+            else:
+                expected = 'expected unavailable — ' + reason
+                self.status_chip.setText('Unavailable')
+                set_style(self.status_chip, status_chip_style('neutral', palette))
+                self.status_chip.setVisible(not state.display.frozen)
             if not state.display.frozen:
-                source = f' · source MSWD {mswd}' if self.plot._inverted else ''
-                self.summary.setText(f'{mean} ± {se}% SE · n {stats.n_used}/{stats.n_total} · {expected}{source}')
+                source = f'    source MSWD {mswd}' if self.plot._inverted else ''
+                self.summary.setText(f'{mean} ± {se}% SE    n {stats.n_used}/{stats.n_total}    {expected}{source}')
                 self.summary.setToolTip(detail + '\n' + expected + f'\n{mswd_label} of block means {mswd}')
             if not pending:
                 self.blocks.set_diagnostics(result)
+        else:
+            self.status_chip.hide()
         if not getattr(self.plot, 'external_title', False):
             self.plot.external_title = True
             self.plot.getPlotItem().setTitle(None)
-        palette = plot_palette()
+        set_style(self.name, f'font-size: 12.5px; font-weight: 600; color: {palette.text};')
+        set_style(self.summary, f'font-size: 10.5px; color: {palette.muted};')
         set_style(self, f'#RatioCard {{ background: {palette.background}; border: 1px solid {palette.axisLine}; border-radius: 8px; }}')
 
 
@@ -468,7 +543,7 @@ class ReviewPlotWall(PlotWall):
         self.maximise_card = self._toggle_card
         super().__init__(parent)
         self.grid.setSpacing(6)
-        self.shared_blocks = SharedBlocks()
+        self.shared_blocks = SharedBlocks(shared_bar=True)
         self.shared_blocks.setParent(self)
         self.shared_blocks.hide()
         self.shared_blocks.blockClicked.connect(lambda block: self.window().toggle_block(block))
@@ -567,8 +642,6 @@ class ReviewPlotWall(PlotWall):
                 plot.preview_rows = frozenset(state.preview.get(plot.key, ()))
                 plot.selected_rows = state.selection
         self.shared_blocks.refresh(state.analysis)
-        if self.cards:
-            self.shared_blocks.set_diagnostics(self.cards[-1].distribution_row.result)
         self.diagnostic_timer.start()
         # Present the changed wall before rebuilding the inactive inspector and
         # export summaries. This also gives the latency check an actual paint
@@ -602,7 +675,6 @@ class ReviewPlotWall(PlotWall):
                     card.refresh(self.state)
             if self.cards:
                 self.shared_blocks.refresh(self.state.analysis)
-                self.shared_blocks.set_diagnostics(self.cards[-1].distribution_row.result)
 
     def in_view(self, card):
         area = QtCore.QRect(QtCore.QPoint(), self.viewport().size())
@@ -649,9 +721,9 @@ class ReviewPlotWall(PlotWall):
         if self.shared_blocks is None:
             return
         stacked = self.plot_layout == 'stacked'
-        self.setViewportMargins(0, 0, 0, 18 if stacked and self.cards else 0)
+        self.setViewportMargins(0, 0, 0, 22 if stacked and self.cards else 0)
         self.shared_blocks.setVisible(stacked and bool(self.cards))
-        self.shared_blocks.setGeometry(self.viewport().x(), self.viewport().geometry().bottom() + 1,
+        self.shared_blocks.setGeometry(self.viewport().x(), self.viewport().geometry().bottom() + 4,
                                        self.viewport().width(), 18)
         if not self.cards:
             self.window().block_header = None
@@ -667,7 +739,7 @@ class ReviewPlotWall(PlotWall):
         rows = max(1, (len(visible) + columns - 1) // columns)
         spacing = self.grid.spacing()
         available = self.viewport().height()
-        base_height = 200 if stacked else CARD_SIZE.minimum.height()
+        base_height = 216 if stacked else CARD_SIZE.minimum.height()
         minimum_height = base_height + (120 if any(c.row_button.isChecked() and not c.row_button.isHidden() for c in visible) else 0)
         bottom = visible[-1].plot
         if self.shared_blocks.plot is not bottom:
