@@ -136,6 +136,40 @@ def qt_settings_folder() -> Path:
 
 
 @pytest.fixture(autouse=True)
+def dispose_qt_widgets():
+    """Destroy test windows through Qt before their Python cycles are collected.
+
+    close() only hides most widgets. Leaving those native widgets alive lets a
+    later test's processEvents() collect their Python reference cycles while
+    Qt is polishing a widget and calling application event filters. Retain the
+    wrappers until DeferredDelete has destroyed their native object trees.
+    """
+    yield
+    widgets_module = sys.modules.get("PySide6.QtWidgets")
+    if widgets_module is None:
+        return
+    app = widgets_module.QApplication.instance()
+    if app is None:
+        return
+    from PySide6 import QtCore
+    from shiboken6 import isValid
+
+    widgets = app.topLevelWidgets()
+    for widget in widgets:
+        if isValid(widget):
+            widget.deleteLater()
+    app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    widgets.clear()
+    widget = None  # Drop the loop's last wrapper before collecting its cycles.
+    # Native deletion invalidates wrappers, but their cycles may still own Qt
+    # objects (scenes, menus and signal helpers). Release those between tests,
+    # before a later native event has borrowed one of their QObject pointers.
+    import gc
+
+    gc.collect()
+
+
+@pytest.fixture(autouse=True)
 def gui_deadline_and_no_modal_dialogs(request, monkeypatch):
     """Fail an unexpected dialog immediately; bound each GUI test including teardown."""
     if not any(word in request.node.path.stem for word in ("gui", "window")):

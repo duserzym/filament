@@ -47,6 +47,65 @@ def test_window_layout_and_size_rules(window):
     assert active_theme().name == "light"
 
 
+@pytest.mark.parametrize("layout", ["classic", "wall"])
+def test_hidden_status_labels_are_destroyed_with_window(app, layout):
+    from shiboken6 import isValid
+
+    window = gui_main.MainWindow(restore_geometry=False, layout=layout)
+    labels = (window.run_label, window.cycles_label, window.history_label)
+    try:
+        assert all(label.parentWidget() is window.statusBar() for label in labels)
+    finally:
+        window.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    # Keep the Python wrappers alive to distinguish Qt ownership from a later
+    # collection of the window's Python reference cycles.
+    assert all(not isValid(label) for label in labels)
+
+
+def test_qt_fixture_destroys_closed_widgets_before_releasing_wrappers(tmp_path):
+    (tmp_path / "test_widget_cleanup.py").write_text('''
+import weakref
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import isValid
+from rawtims_gui.studio.theme import build_application
+
+retained = []
+cycles = []
+
+def test_closed_dialog():
+    app = build_application(["lifetime-test"])
+    dialog = QtWidgets.QDialog()
+    dialog.cycle = dialog
+    label = QtWidgets.QLabel("synthetic", dialog)
+    dialog.show()
+    app.processEvents()
+    dialog.close()
+    assert isValid(dialog) and isValid(label)
+    retained.extend([app, dialog, label])
+    helper = QtCore.QObject()
+    helper.cycle = helper
+    cycles.append(weakref.ref(helper))
+''')
+    (tmp_path / "conftest.py").write_text('''
+from shiboken6 import isValid
+
+def pytest_sessionfinish(session):
+    from test_widget_cleanup import retained, cycles
+    assert retained and all(not isValid(widget) for widget in retained[1:])
+    assert cycles and all(reference() is None for reference in cycles)
+''')
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("PYTHONPATH", "RAWTIMS_TEST_COLLECTION", "RAWTIMS_TEST_MAP_DIR")}
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         "-p", "tests.conftest", str(tmp_path / "test_widget_cleanup.py")],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize(("available", "expected"), [
     ((1440, 875), (1280, 800)),
     ((1280, 775), (1280, 775)),

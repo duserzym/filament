@@ -950,11 +950,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.layout_name == 'wall':
             status.setFixedHeight(24)
             status.setStyleSheet('QStatusBar { padding: 0; min-height: 0; }')
-        self.run_label = QtWidgets.QLabel("")
+        # Wall mode hides these classic indicators instead of adding them to
+        # the layout. They still need a Qt owner: otherwise they outlive the
+        # window and cyclic GC can destroy them during Qt event dispatch.
+        self.run_label = QtWidgets.QLabel("", status)
         self.run_label.setObjectName("StatusRun")
-        self.cycles_label = QtWidgets.QLabel("")
+        self.cycles_label = QtWidgets.QLabel("", status)
         self.cycles_label.setToolTip("Cycles used in every contract-mapped function / cycles in the run")
-        self.history_label = QtWidgets.QLabel("")
+        self.history_label = QtWidgets.QLabel("", status)
         self.history_label.setToolTip("Edits applied to this run (Undo and Redo walk them)")
         self.skipped_button = QtWidgets.QToolButton()
         self.skipped_button.setObjectName("SkippedButton")
