@@ -130,6 +130,8 @@ def _build_columns() -> tuple[Column, ...]:
         ("Instrument", "text"),
         ("Pb Cycles Used", "int"), ("Pb Cycles Total", "int"), ("U Cycles Used", "int"), ("U Cycles Total", "int"),
         ("Filter Rule", "text"),
+        ("Pb Filter Rule JSON", "text"), ("U Filter Rule JSON", "text"),
+        ("Pb Spread vs Expected JSON", "text"), ("U Spread vs Expected JSON", "text"),
         ("U Oxide 18O/16O", "float"),
         ("U Oxide Formula", "text"),
         ("Pb Mean Statistic", "text"), ("U Mean Statistic", "text"),

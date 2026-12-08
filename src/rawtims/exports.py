@@ -106,11 +106,17 @@ def cycles_csv_text(analysis: Analysis, keys: Sequence[str] | None = None) -> st
     header = ["Block", "Cycle", "Time (s)"]
     for key in keys:
         header += [key, f"{key} included"]
+    from rawtims.filter_provenance import filter_rule_json
+    provenance = filter_rule_json(analysis)
+    if provenance:
+        header.append("Filter Rule JSON")
     writer.writerow(header)
     for row in range(analysis.n_cycles):
         cells = [str(int(run.block[row])), str(int(run.cycle[row])), _number(float(run.time[row]))]
         for column in columns:
             cells += [_number(float(analysis.values[row, column])), "1" if effective[row, column] else "0"]
+        if provenance:
+            cells.append(provenance)
         writer.writerow(cells)
     return buffer.getvalue()
 

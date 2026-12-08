@@ -224,6 +224,10 @@ def filter_rule_text(analysis: Analysis) -> str:
                 head = "Legacy 2σ (one pass)"
             elif op["rule"] == "legacy_chauvenet":
                 head = f"Legacy Chauvenet P={params['probability']:g} (single worst, repeated)"
+            elif op["rule"] == "expected_sigma_k":
+                head = f"{params['k']:g} × expected σ (one pass)"
+            elif op["rule"] == "expected_chauvenet":
+                head = f"Chauvenet with expected σ P={params['probability']:g} (one pass)"
             else:
                 head = f"k-sigma k={params['k']:g} max {params['max_iterations']} passes"
                 if not params.get("log_ratios", True):
@@ -350,6 +354,12 @@ def fraction_row(fraction: Fraction, exported_at: datetime, session_info: Sessio
         values[f"{element} Reduction Parameters"] = params.canonical_json()
         values[f"{element} Reduction Parameters SHA256"] = params.sha256
         values[f"{element} Reduction Route"] = params.route
+        from rawtims.filter_provenance import filter_rule_json, spread_json
+        rule_json = filter_rule_json(analysis)
+        if rule_json:
+            values[f"{element} Filter Rule JSON"] = rule_json
+        if params.route == "raw":
+            values[f"{element} Spread vs Expected JSON"] = spread_json(analysis)
         notes.extend(f"{element}: {warning}" for warning in run.warnings)
         values[f"{element} Raw File"] = run.raw.name
         values[f"{element} Raw SHA256"] = run.raw.sha256

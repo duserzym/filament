@@ -54,6 +54,10 @@ from rawtims.stats import transform
 
 Scope = Literal["run", "block"]
 RULES = ("chauvenet", "k_sigma", "legacy_two_sigma", "legacy_chauvenet")
+EXPECTED_RULES = ("expected_sigma_k", "expected_chauvenet")
+RULES += EXPECTED_RULES
+EXPECTED_K = 4.0
+EXPECTED_RULE_VERSION = 1
 
 CHAUVENET_PROBABILITY = 0.5
 CHAUVENET_MIN_N = 20
@@ -199,6 +203,10 @@ class RuleProposal:
             head = "Legacy 2σ (one strict pass)"
         elif self.rule == "legacy_chauvenet":
             head = f"Legacy Chauvenet P={self.params['probability']:g} (single worst, repeated)"
+        elif self.rule == "expected_sigma_k":
+            head = f"{self.params['k']:g} × expected σ (one pass)"
+        elif self.rule == "expected_chauvenet":
+            head = f"Chauvenet with expected σ P={self.params['probability']:g} (one pass)"
         else:
             head = f"k-sigma k={self.params['k']:g} max {self.params['max_iterations']} passes"
         mode = "synced" if self.synced else "per function"
@@ -242,6 +250,59 @@ def _rule_values(values: np.ndarray, is_ratio: bool, log_ratios: bool) -> np.nda
     return transform(values, "geometric") if (is_ratio and log_ratios) else values
 
 
+def propose_expected(rule, values, include, keys, model, *, k=EXPECTED_K, probability=.5, min_n=20, required_keys=None):
+    """One expected-noise pass, whole acquisition; centre fitted once by GLS.
+
+    The residual variance Cii - Var(centre) accounts for fitting the centre.
+    Chauvenet's n is this ratio's retained run count. Multiple evaluated ratios
+    form a rejection union, not a family-wise error-controlled hypothesis test.
+    """
+    from rawtims.distribution import gls_center
+    if rule not in EXPECTED_RULES:
+        raise ValueError(f"unknown expected-noise rule {rule!r}")
+    if not math.isfinite(k) or k <= 0 or not math.isfinite(probability) or not 0 < probability <= 1:
+        raise ValueError("positive finite k and probability in (0,1] required")
+    if type(min_n) is not int or min_n < 2:
+        raise ValueError("min_n must be an integer >=2")
+    values, include = np.asarray(values, float), np.asarray(include, bool)
+    if values.shape != include.shape or values.ndim != 2 or values.shape[1] != len(keys):
+        raise ValueError("values, masks and expected-noise keys do not agree")
+    required = set(keys if required_keys is None else required_keys)
+    diagnostic_reasons = {}
+    rejected, centers, counts = {}, {}, {}
+    for j, key in enumerate(keys):
+        if key in required or key in model.factors:
+            model.require(key)
+        else:
+            diagnostic_reasons[key] = model.reasons.get(key, model.reason)
+            rejected[key] = ()
+            centers[key] = None
+            counts[key] = int(include[:, j].sum())
+            continue
+        rows = np.flatnonzero(include[:, j])
+        counts[key] = len(rows)
+        centers[key] = None
+        selected = np.array([], dtype=int)
+        if len(rows) >= min_n:
+            c = model.covariance(key)[np.ix_(rows, rows)]
+            center, _, _, z, _ = gls_center(values[rows, j], c)
+            centers[key] = center
+            if rule == "expected_sigma_k":
+                selected = rows[np.abs(z) > k]
+            else:
+                criterion = len(rows)*np.array([math.erfc(abs(v)/math.sqrt(2)) for v in z])
+                selected = rows[criterion < probability]
+        rejected[key] = tuple(int(i) for i in selected)
+    params = {"version": EXPECTED_RULE_VERSION, "passes": 1, "min_n": min_n,
+              "centers": centers, "counts": counts, "model_id": model.model_id,
+              "input_hash": model.input_hash, "tail": "two-sided-normal",
+              "family": "per-ratio run criterion; union across evaluated ratios"}
+    if diagnostic_reasons:
+        params["unavailable_diagnostics"] = diagnostic_reasons
+    params.update({"k": float(k)} if rule == "expected_sigma_k" else {"probability": float(probability)})
+    return RuleProposal(rule, params, "run", tuple(keys), True, rejected)
+
+
 def propose(
     rule: str,
     values: np.ndarray,
@@ -263,6 +324,8 @@ def propose(
     """
     if rule not in RULES:
         raise ValueError(f"unknown rule {rule!r}; expected one of {RULES}")
+    if rule in EXPECTED_RULES:
+        raise ValueError("expected-noise rules require propose_expected with decoded acquisition covariance")
     if scope not in ("run", "block"):
         raise ValueError(f"unknown scope {scope!r}")
     values = np.asarray(values, dtype=np.float64)
@@ -312,6 +375,9 @@ def propose(
 __all__ = [
     "CHAUVENET_MIN_N",
     "CHAUVENET_PROBABILITY",
+    "EXPECTED_K",
+    "EXPECTED_RULES",
+    "EXPECTED_RULE_VERSION",
     "K_SIGMA",
     "K_SIGMA_MAX_ITERATIONS",
     "RULES",
@@ -321,4 +387,5 @@ __all__ = [
     "legacy_chauvenet_rejections",
     "legacy_two_sigma_rejections",
     "propose",
+    "propose_expected",
 ]

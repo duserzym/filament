@@ -14,6 +14,10 @@ below preserve `/1`. Existing columns, units and sigma levels are unchanged.
 Clarification 10 (2026-11-20): optional database-link and chemistry-summary columns
 below preserve `/1`. Existing columns, units and sigma levels are unchanged.
 
+Clarification 11 (2026-12-08): optional expected-noise filtering and distribution
+provenance columns below preserve `/1`. Accepted means, empirical 1σ %SE, measured
+correlations, existing columns and units retain their meanings.
+
 ## Purpose
 
 Each row is one measured fraction, or one block of it (see "Rows and merging"). It holds the
@@ -163,6 +167,8 @@ Optional, and strongly encouraged from the raw-data app.
 | `Instrument` | e.g. `IsotopX IsoprobeT (BSU)` |
 | `Pb Cycles Used`, `Pb Cycles Total`, `U Cycles Used`, `U Cycles Total` | Integers. Cycles Used counts the cycles accepted for every one of that element's exported ratios (the intersection). With synchronised rejection, this equals each ratio's n. |
 | `Filter Rule` | Short text, e.g. `2-sigma iterative, Tripoli-equivalent`. When both runs are present: `Pb: <text> \| U: <text>` |
+| `Pb Filter Rule JSON`, `U Filter Rule JSON` | Optional canonical JSON, schema `filament-filter/1`. Contains the applied operation history (including manual re-inclusion and resets), exact row targets and changed cells, rule name/version, one-pass threshold (k or Chauvenet probability), whole-run scope, fitted centres, evaluated keys/counts, expected model id and input hash, data/mask hashes, and supplied noise calibration inputs. Row targets are zero-based acquisition cycle-row positions. Reopening replays recorded targets; it never evaluates a rule again. Missing means no structured provenance supplied. |
+| `Pb Spread vs Expected JSON`, `U Spread vs Expected JSON` | Optional canonical JSON, schema `filament-spread/1`. Model id/input hash and current mask hash; per source-function key, whole-run and block retained n, degrees of freedom, spread = √MSWD using expected-noise GLS covariance, its 95% chi-square acceptance interval, and review flags (`spread`, `drift`, `two_clusters`). Missing expectations have an explicit reason and no estimated width. These are diagnostics of the current retained population, not unfiltered normality evidence or replacement errors on exported means. |
 | `U Oxide 18O/16O` | The 18O/16O used for the oxide correction (see `U Oxide Formula`) |
 | `U Oxide Formula` | `isobar_233_18O`, `tripoli_java_00dc941` or `instrument` (see above) |
 | `Pb Mean Statistic`, `U Mean Statistic` | `arithmetic` or `geometric` (see Measured ratios); missing means `arithmetic` |
@@ -174,6 +180,19 @@ Optional, and strongly encouraged from the raw-data app.
 | `Raw App Session`, `Raw App Session SHA256` | The writer's own session file (rejected block/cycle lists, dead time, Daly gain, baseline and interference settings); readers keep it as provenance |
 | `Exported At` | ISO 8601 with offset |
 | `Notes` | Free text |
+
+The canonical JSON convention is UTF-8, sorted object keys, no insignificant
+whitespace, finite shortest-roundtrip floats. Embedded schema versions are
+independent of the CSV major version. Expected-noise rules use only a decoded
+raw acquisition with sufficient physical inputs; they never substitute observed
+ratio scatter. A whole run is one acquisition of one element, never pooled Pb/U
+or separate fractions. Blocks receive flags only. The default rule is a single
+strict 4 × expected σ pass; named alternatives are 3 × expected σ and Chauvenet
+with expected σ (`n * erfc(abs(z)/sqrt(2)) < 0.5`). Legacy rule meanings stay
+unchanged. Standardized residual variance accounts for the fitted GLS centre.
+A 95% spread interval is a null acceptance interval, not a confidence interval
+on an estimated intrinsic spread. Multiple-ratio rejection unions are disclosed
+in the JSON; these thresholds do not control a family-wide false-positive rate.
 
 ### Database link (optional, clarification 10)
 

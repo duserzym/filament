@@ -484,9 +484,9 @@ def _restore_run(record: Mapping[str, Any], session_dir: Path, where: str) -> tu
             if any(actual != h for h in hashes):
                 raise ReplayMismatch("raw acquisition source files are missing or changed (SHA-256)")
         initial_params = ReductionParameters.from_dict(record["initial_reduction_parameters"]) if "initial_reduction_parameters" in record else as_acquired(run)
-        if initial_params != as_acquired(run):
+        if initial_params != as_acquired(run) or record.get("initial_reduction_provenance", {}).get("expected_sigma_inputs"):
             from rawtims.reprocess import reprocess
-            run = reprocess(run, initial_params)
+            run = reprocess(run, initial_params, noise_inputs=record.get("initial_reduction_provenance", {}).get("expected_sigma_inputs"))
         start = AnalysisSettings(**{k: v for k, v in dict(record.get("initial_settings") or {}).items() if k in SETTING_NAMES})
         history = list(record.get("history") or [])
         redo_history = list(record.get("redo_history") or [])

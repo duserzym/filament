@@ -119,6 +119,8 @@ class Analysis:
         self._applied = 0
         self._stat_cache = {}
         self._reduction_cache = {}
+        self._expected_cache = None
+        self._precision_cache = {}
         self._derive()
         self.included = np.ones(self.values.shape, dtype=bool)
         # Analysis owns the resolved mapping. The workspace supplies remembered/edited
@@ -133,6 +135,9 @@ class Analysis:
     def _derive(self) -> None:
         """(Re)compute the derived columns from the current oxide settings."""
         run = self.run
+        self._expected_cache = None
+        self._precision_cache = {}
+        self._stat_cache.clear()
         self.oxide: OxideResult = oxide_correction(run, self._settings.r18, self._settings.oxide_formula)  # type: ignore[arg-type]
         derived: list[Function] = []
         columns: list[np.ndarray] = []
@@ -353,6 +358,33 @@ class Analysis:
         )
 
     # ---------------------------------------------------------------- rules
+    def expected_sigma(self):
+        """Lazy, mask-independent expected-noise model for this reduction."""
+        from rawtims.expected_sigma import compute_expected_sigma
+        if self._expected_cache is None:
+            self._expected_cache = compute_expected_sigma(self)
+        return self._expected_cache
+
+    def distribution(self, key):
+        """Cached whole-run and per-block diagnostics; flags never edit masks."""
+        from rawtims.distribution import PrecisionCache, distribution
+        model = self.expected_sigma()
+        model.require(key)
+        if key not in self._precision_cache:
+            self._precision_cache[key] = PrecisionCache(model.covariance(key))
+        return self._cached_stat(key, ("distribution", model.input_hash),
+            lambda: distribution(self, key, model, precision_cache=self._precision_cache[key]))
+
+    def _expected_fingerprint(self):
+        import hashlib
+
+        from rawtims.expected_sigma import array_hash, canonical_json
+        return {"data_hash": array_hash(self.values), "mask_hash": array_hash(self.effective),
+                "cycle_mask_hash": array_hash(self.included), "block_mask_hash": array_hash(self.block_included),
+                "settings_hash": hashlib.sha256(canonical_json(self.settings.to_dict()).encode()).hexdigest(),
+                "selection_hash": hashlib.sha256(canonical_json(self._mapping_data()).encode()).hexdigest(),
+                "model_id": self.expected_sigma().model_id, "input_hash": self.expected_sigma().input_hash}
+
     def _proposal(self, rule: str, keys: Sequence[str] | None, mapping: Any, scope: str, synced: bool | None, params: dict[str, Any], *, per_ratio=False) -> _rules.RuleProposal:
         mapped = set(self.mapping.function_keys) if self.mapping is not None else set()
         if mapping is not None:
@@ -365,13 +397,22 @@ class Analysis:
         # mode. Only the chosen ratio's flags enter the proposed rejection then.
         examined = list(dict.fromkeys([*group, *requested]))
         columns = [self.index(key) for key in examined]
-        proposal = _rules.propose(
-            rule, self.values[:, columns], self.effective[:, columns], examined,
-            [self.functions[c].is_ratio or self.functions[c].key in mapped for c in columns],
-            self.run.block, scope=scope,
-            synced=True if group else (self._settings.synced if synced is None else synced),
-            **params,
-        )
+        if rule in _rules.EXPECTED_RULES:
+            if scope != "run":
+                raise ValueError("expected-noise rules have whole-run scope; blocks receive flags only")
+            proposal = _rules.propose_expected(rule, self.values[:, columns], self.effective[:, columns],
+                                              examined, self.expected_sigma(),
+                                              required_keys=requested if len(requested) == 1 else examined, **params)
+            proposal = replace(proposal, synced=True if group else (self.settings.synced if synced is None else synced))
+            proposal.params.update(self._expected_fingerprint())
+        else:
+            proposal = _rules.propose(
+                rule, self.values[:, columns], self.effective[:, columns], examined,
+                [self.functions[c].is_ratio or self.functions[c].key in mapped for c in columns],
+                self.run.block, scope=scope,
+                synced=True if group else (self._settings.synced if synced is None else synced),
+                **params,
+            )
         selected = requested if len(requested) == 1 or not group else examined
         rejected = {k: proposal.rejected[k] for k in selected}
         proposal = replace(proposal, keys=tuple(selected), rejected=rejected,
@@ -394,7 +435,19 @@ class Analysis:
             def summary(stat):
                 return {"n": stat.n_used, "se_pct": stat.se_pct if math.isfinite(stat.se_pct) else None}
             comparison[key] = {"before": summary(before_stat), "after": summary(after_stat)}
-        return replace(proposal, targets=targets, before_after=comparison)
+        proposal = replace(proposal, targets=targets, before_after=comparison)
+        if rule in _rules.EXPECTED_RULES:
+            import hashlib
+
+            from rawtims.expected_sigma import canonical_json
+            proposal.params["preview_hash"] = hashlib.sha256(canonical_json(proposal.to_dict()).encode()).hexdigest()
+        return proposal
+
+    def propose_expected_sigma_k(self, keys=None, *, k=4.0, min_n=20, mapping=None, scope="run", synced=None):
+        return self._proposal("expected_sigma_k", keys, mapping, scope, synced, {"k": k, "min_n": min_n})
+
+    def propose_expected_chauvenet(self, keys=None, *, probability=.5, min_n=20, mapping=None, scope="run", synced=None):
+        return self._proposal("expected_chauvenet", keys, mapping, scope, synced, {"probability": probability, "min_n": min_n})
 
     def propose_chauvenet(self, keys: Sequence[str] | None = None, *, mapping: Any = None, scope: str = "run", synced: bool | None = None, log_ratios: bool = False) -> _rules.RuleProposal:
         """Preview Chauvenet's criterion with the current settings.
@@ -467,6 +520,21 @@ class Analysis:
 
     def apply_rule(self, proposal: _rules.RuleProposal) -> dict[str, Any]:
         """Apply a preview's group union and the free-function SYNCH targets."""
+        if proposal.rule in _rules.EXPECTED_RULES and not self._replaying:
+            import hashlib
+
+            from rawtims.expected_sigma import canonical_json
+            record = proposal.to_dict()
+            fingerprint = record["params"].pop("preview_hash", None)
+            if hashlib.sha256(canonical_json(record).encode()).hexdigest() != fingerprint:
+                raise ValueError("expected-noise preview was modified; preview again")
+            for key in proposal.keys:
+                self.expected_sigma().require(key)
+            if proposal.scope != "run" or any(proposal.params.get(k) != v for k, v in self._expected_fingerprint().items()):
+                raise ValueError("expected-noise preview is stale; preview again after data, selection or model changes")
+            if proposal.targets != self.rule_targets(proposal):
+                raise ValueError("expected-noise preview targets changed; preview again")
+            self._verify_reduction_sources(self.run.provenance)
         for key in proposal.keys:
             self.index(key)
         targets = self.rule_targets(proposal)
@@ -513,23 +581,26 @@ class Analysis:
         if name in ("r18", "oxide_formula"):
             self._derive()
 
-    def set_reduction_parameters(self, params, *, prepared_run=None, diff=None):
+    def set_reduction_parameters(self, params, *, prepared_run=None, diff=None, noise_inputs=None):
         """Re-reduce with explicit inputs, preserving masks; one undoable operation."""
         old = self.run.reduction_parameters.to_dict()
         old_inputs = self.run.provenance.get("raw_inputs", {})
+        old_noise = self.run.provenance.get("expected_sigma_inputs", {})
         before = self.run
-        self._apply_reduction_parameters(params, prepared_run=prepared_run)
+        self._apply_reduction_parameters(params, prepared_run=prepared_run, noise_inputs=noise_inputs)
         self._reduction_cache[self._applied] = (before, self.run)
         op = {"op": "set_reduction_parameters", "old": old, "new": params.to_dict(),
               "old_raw_inputs": old_inputs, "raw_inputs": self.run.provenance.get("raw_inputs", {})}
         if diff is not None:
             op["diff"] = diff
+        if old_noise or self.run.provenance.get("expected_sigma_inputs"):
+            op.update(old_noise_inputs=old_noise, noise_inputs=self.run.provenance.get("expected_sigma_inputs", {}))
         return self._push(op)
 
-    def _apply_reduction_parameters(self, params, *, prepared_run=None):
+    def _apply_reduction_parameters(self, params, *, prepared_run=None, noise_inputs=None):
         from rawtims.reprocess import reprocess
         self._verify_reduction_sources(self.run.provenance)
-        run = reprocess(self.run, params) if prepared_run is None else prepared_run
+        run = reprocess(self.run, params, noise_inputs=noise_inputs) if prepared_run is None else prepared_run
         if run.raw.sha256 != self.run.raw.sha256 or run.reduction_parameters != params:
             raise ValueError("prepared reduction does not match this source and parameter set")
         if run.keys != self.run.keys or not np.array_equal(run.cycle, self.run.cycle):
@@ -585,7 +656,7 @@ class Analysis:
             from rawtims.reduction_params import ReductionParameters
             cached = self._reduction_cache.get(self._applied - 1)
             self._apply_reduction_parameters(ReductionParameters.from_dict(op["old"]),
-                                             prepared_run=cached[0] if cached else None)
+                                             prepared_run=cached[0] if cached else None, noise_inputs=op.get("old_noise_inputs"))
         self._applied -= 1
         kind = op["op"]
         if kind == "toggle_cycles":
@@ -624,7 +695,7 @@ class Analysis:
             from rawtims.reduction_params import ReductionParameters
             cached = self._reduction_cache.get(self._applied)
             self._apply_reduction_parameters(ReductionParameters.from_dict(op["new"]),
-                                             prepared_run=cached[1] if cached else None)
+                                             prepared_run=cached[1] if cached else None, noise_inputs=op.get("noise_inputs"))
         kind = op["op"]
         if kind in ("toggle_cycles", "apply_rule"):
             value = op["include"] if kind == "toggle_cycles" else False
@@ -706,7 +777,7 @@ def replay(run: Run, history: Sequence[dict[str, Any]], settings: AnalysisSettin
             result = analysis.set_setting(op["name"], op["new"])
         elif kind == "set_reduction_parameters":
             from rawtims.reduction_params import ReductionParameters
-            result = analysis.set_reduction_parameters(ReductionParameters.from_dict(op["new"]))
+            result = analysis.set_reduction_parameters(ReductionParameters.from_dict(op["new"]), noise_inputs=op.get("noise_inputs"))
             if strict and result["old"] != op["old"]:
                 raise ReplayMismatch(f"history entry {position}: reduction parameters differ before replay")
             if strict and result["raw_inputs"] != op.get("raw_inputs", {}):
