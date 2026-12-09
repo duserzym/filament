@@ -2,7 +2,7 @@
 
 !!! abstract "In short"
     Review raw ID-TIMS acquisitions, check cycle masks and corrections, then export
-    ratios for age reduction. This manual covers 0.9.0, including the shared cycle
+    ratios for age reduction. This manual covers 0.9.1, including the shared cycle
     selection for correlated Pb ratios.
 
 filament is the raw-data review app in the UPb Lab suite. It keeps acquisition

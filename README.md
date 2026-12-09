@@ -20,7 +20,7 @@ and hand full-precision ratios and correlations to
 [ID-TIMS Reduction](https://duserzym.github.io/IDTIMS_UPbRPy/). Sessions stay local;
 optional upbdb publication shares versioned results with the lab.
 
-The [manual](https://duserzym.github.io/filament/) documents **0.9.0**,
+The [manual](https://duserzym.github.io/filament/) documents **0.9.1**,
 including the shared cycle selection for correlated Pb ratios.
 Screenshots use the bundled synthetic ET2535 Pb acquisition.
 

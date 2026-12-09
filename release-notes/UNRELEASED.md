@@ -1,2 +1,0 @@
-- Show the workflow/fractions side panel by default and after Reset Layout; remember explicit hide choices across restarts, with a one-time reset of old visibility preferences.
-- Show the app icon in the workflow rail and collapsed strip, with version and app details in Help > About.
