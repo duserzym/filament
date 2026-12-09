@@ -840,6 +840,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view_stack.addWidget(self.cycle_table)
         from rawtims_gui.distribution_views import DistributionsWorkspace
         self.distribution_workspace = DistributionsWorkspace(self)
+        # The open rail leaves less room for diagnostic headers on small windows.
+        self.distribution_workspace.qq_subtitle.setWordWrap(True)
+        self.distribution_workspace.table_hint.setWordWrap(True)
         self.view_stack.addWidget(self.distribution_workspace)
         layout.addWidget(self.view_stack, 1)
         self.table_navigation = QtWidgets.QWidget()
@@ -1069,6 +1072,10 @@ class MainWindow(QtWidgets.QMainWindow):
         from rawtims_gui.processed_review import ProcessedReviewDialog
         independent = [a for a in analyses if a.run.element is None and a.run.raw.format in (*FORMATS, TEMPLATE)]
         result = self.workspace.add([a for a in analyses if a not in independent], skipped)
+        if result.added and hasattr(self, 'review_shell'):
+            self.review_shell.restore_all()
+        elif result.added and self.plot_mode == 'distributions':
+            self.set_plot_mode('ratios')
         if not hasattr(self, '_processed_reviews'):
             self._processed_reviews = []
         reviewed = []
@@ -2206,6 +2213,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _install_workspace(self, workspace: Workspace, path: Path | None, fingerprint: str | None) -> None:
         """Replace what is open (new or loaded session) and show its first run."""
+        if hasattr(self, 'review_shell'):
+            self.review_shell.restore_all()
+        if self.plot_mode == 'distributions':
+            self.set_plot_mode('ratios')
         self.workspace = workspace
         composition = workspace.presentation.get('pb_composition')
         if composition is not None or self.pb_composition is not None:
@@ -2528,6 +2539,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.review_shell.splitter.reset_sizes()
         if self.analysis is not None:
             self.set_plot_mode("ratios")
+        if self.layout_name == "classic":
+            self.rail_panel.show()
 
     def persist_geometry(self) -> None:
         if hasattr(self, "review_shell") and not self.review_shell.outer_maximised:

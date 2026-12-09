@@ -165,7 +165,7 @@ def test_maximise_header_shortcut_and_esc_restore_one_level(wall):
     assert not wall.selection  # Esc retains its normal role outside maximise.
 
 
-@pytest.mark.parametrize('width,height,columns', [(1024, 640, 1), (1280, 800, 2), (1440, 900, 2), (1512, 982, 2), (2560, 1440, 4)])
+@pytest.mark.parametrize('width,height,columns', [(1024, 640, 1), (1280, 800, 1), (1440, 900, 2), (1512, 982, 2), (2560, 1440, 4)])
 def test_columns_sizes_and_readable_card_area(wall, width, height, columns):
     wall.plot_wall.set_plot_layout('auto-fit')
     wall.resize(width, height)
@@ -288,7 +288,7 @@ def test_collapsed_ratios_scroll_and_cycle_axes_align(wall, count, width, height
         QtCore.QRect(c.mapTo(view.viewport(), QtCore.QPoint()), c.size()))]
     assert len(complete) >= 1  # expanded 120 px B rows deliberately show fewer cards
     assert view.verticalScrollBar().maximum() > 0
-    assert view.column_count() == (1 if plot_layout == 'stacked' else 2)
+    assert view.column_count() == (1 if plot_layout == 'stacked' or width == 1024 else 2)
     ranges = [p.view_box.viewRange()[0] for p in view.plots]
     np.testing.assert_allclose(ranges, np.tile(ranges[0], (count, 1)))
     for col in range(view.column_count()):
@@ -303,7 +303,7 @@ def test_collapsed_ratios_scroll_and_cycle_axes_align(wall, count, width, height
 
 def test_focus_folds_inside_window_and_restores_each_panel_and_width(wall):
     shell = wall.review_shell
-    shell.toggle_rail()
+    assert shell.rail.isVisibleTo(wall)
     shell.splitter.setSizes([850, 330])
     settle()
     before = shell.splitter.sizes()
@@ -457,7 +457,7 @@ def test_local_log_yfit_mswd_and_reset_preserve_shared_cycles(wall, plot_layout)
     np.testing.assert_array_equal(wall.analysis.effective, before)
 
 
-@pytest.mark.parametrize('width,height', [(1512, 982), (1440, 900), (1280, 800), (1024, 640)])
+@pytest.mark.parametrize('width,height', [(1512, 945), (1512, 982), (1440, 900), (1280, 800), (1024, 640)])
 def test_toolbar_and_panels_fit_all_sizes_and_focus(wall, width, height):
     wall.resize(width, height)
     settle()
@@ -483,7 +483,7 @@ def test_toolbar_and_panels_fit_all_sizes_and_focus(wall, width, height):
 
 def test_maximise_restores_open_rail_and_focus_strips(wall):
     shell = wall.review_shell
-    shell.toggle_rail()
+    assert shell.rail.isVisibleTo(wall)
     settle()
     original = shell.splitter.sizes()
     shell.toggle_outer()

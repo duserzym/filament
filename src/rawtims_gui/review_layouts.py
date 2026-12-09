@@ -959,7 +959,9 @@ class ReviewShell(QtWidgets.QWidget):
         self.splitter.dragStarted.connect(window.plot_wall.begin_resize_preview)
         self.splitter.dragFinished.connect(window.plot_wall.finish_resize_preview)
         old_rail.setParent(self)
-        old_rail.setVisible(window.settings.value('review/wall/rail_visible_v1', False, type=bool))
+        # v1 cannot distinguish an intentional hide from the old hidden default.
+        # Start visible once; only explicit toggles and Reset Layout write v2.
+        old_rail.setVisible(window.settings.value('review/wall/rail_visible_v2', True, type=bool))
         inspector.layout().itemAt(0).widget().hide()
         inspector.layout().setContentsMargins(6, 0, 6, 6)
         inspector.layout().setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetNoConstraint)
@@ -1120,8 +1122,9 @@ class ReviewShell(QtWidgets.QWidget):
 
     def reset_panels(self):
         self.set_focus(False)
-        self.rail.hide()
         self.restore_all()
+        self.rail.show()
+        self.owner.settings.setValue('review/wall/rail_visible_v2', True)
         self.inspector.expanded_width = self.inspector.default
         self.inspector.set_collapsed(False, animate=False)
 
@@ -1138,7 +1141,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.rail.setVisible(self.rail.isHidden())
         self.rail_strip.setVisible(self.focused and self.rail.isHidden())
         if not self.focused:
-            self.owner.settings.setValue('review/wall/rail_visible_v1', not self.rail.isHidden())
+            self.owner.settings.setValue('review/wall/rail_visible_v2', not self.rail.isHidden())
 
     def set_focus(self, enabled):
         """Studio 780498c / 17c970a: mark folded before changing geometry.

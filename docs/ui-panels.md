@@ -117,6 +117,11 @@ range commits on release, refreshes once and keeps one history entry per block.
 Arrow/Home/End keys navigate the strip. Existing point/box/⌘/Shift gestures,
 Delete, B, Esc and Undo/Redo remain available.
 
+The workflow/fractions rail starts visible, including when opening a run or
+session. An explicit **☰** hide is remembered across restarts; **View › Reset
+Layout** shows it again. Old rail visibility preferences reset once because the
+previous hidden default could not be distinguished from an intentional hide.
+
 View › Focus on the plot (Cmd/Ctrl+Shift+F) folds both side panels inside the
 window, retaining thin handles. Each handle unfolds its panel alone. Turning
 Focus off restores the previous visibility and splitter widths, including an
@@ -130,10 +135,11 @@ the remembered splitter, and collapses to 30 px. Run info and workflow links
 unfold it when needed. Rules preview/Apply and Reduction Apply/diff are unchanged.
 Table remains a full-area view: a permanently open drawer would reduce every
 plot's height, while the toolbar and Cmd/Ctrl+3 already provide immediate access.
-At 1280 px, six ratios fit three columns by two rows with the inspector open.
-At 1024 px the open inspector uses two plot columns with complete rows and
-vertical scrolling; Focus fits six ratios without scrolling. Long identities
-and summaries elide with full tooltips. Classic retains its original layout.
+Stacked is the default and scrolls vertically as needed. With the rail and
+inspector open, Auto-fit uses one readable plot column at 1280 px and two at
+1440 px. At 1024 px it keeps one column even with the inspector collapsed;
+Focus makes more plot space available. Long identities and summaries elide
+with full tooltips. Classic retains its original layout.
 
 See [G1b validation](ui-layout-g1b.md) for captures, area measurements and checks.
 

@@ -1,0 +1,1 @@
+- Show the workflow/fractions side panel by default and after Reset Layout; remember explicit hide choices across restarts, with a one-time reset of old visibility preferences.

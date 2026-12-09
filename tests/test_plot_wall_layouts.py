@@ -121,7 +121,8 @@ def test_auto_fit_width_and_stress_resize(viewer, width, height, columns):
         assert wall.verticalScrollBar().maximum() > 0
     viewer.resize(1280, 800)
     settle()
-    assert wall.column_count() == 2
+    assert viewer.rail_panel.isVisibleTo(viewer)
+    assert wall.column_count() == 1  # Open rail plus inspector retain readable 420 px cards.
     viewer.resize(1440, 900)
     viewer.review_shell.layout_buttons['stacked'].click()
     settle()
@@ -228,6 +229,9 @@ def test_refined_cycle_symbols_and_full_click_target(viewer, layout, theme, cont
     wall.set_plot_layout(layout)
     viewer.request_toggle(wall.plots[0].key, [20])
     settle()
+    # An open rail can leave cards offscreen; flush their coalesced redraw
+    # before inspecting every card's graphics, without depending on timer timing.
+    wall.refresh_diagnostics()
     palette = plot_palette()
 
     def assert_square(plot, row, included):

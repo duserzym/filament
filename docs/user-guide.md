@@ -105,8 +105,10 @@ inclusion convention. See [plot colour provenance](plot-colours.md) for the
 verified sources and accessibility details.
 
 Use **ln** for a plot's log scale, **↕** to fit its vertical range, and **⤢** to
-maximise it. Drag the inspector splitter to resize it. **Focus** (⌘⇧F) folds the
-inspector; click it again to restore it. Use the left menu to unfold fractions.
+maximise it. Drag the inspector splitter to resize it. The workflow and fractions
+panel starts visible. Use **☰** to hide or show it; your choice is remembered
+across restarts. **View → Reset Layout** shows it again. **Focus** (⌘⇧F) folds
+both side panels; click it again to restore their previous visibility.
 
 ![Plot-first review wall](guide/review-wall.png)
 
