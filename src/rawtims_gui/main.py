@@ -568,6 +568,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.walkthrough_action = self._action("Walkthrough: change the dead time", lambda: self.walkthrough.start())
         help_menu.addAction(self.walkthrough_action)
         help_menu.addAction(self._action("Choose walkthrough examples folder…", self.choose_examples_folder))
+        help_menu.addSeparator()
+        from rawtims_gui.brand_mark import show_about_dialog
+        self.about_action = self._action(f"About {branding.DISPLAY_NAME}", lambda: show_about_dialog(self))
+        self.about_action.setMenuRole(QtGui.QAction.MenuRole.AboutRole)
+        help_menu.addAction(self.about_action)
         help_menu.aboutToShow.connect(self.refresh_walkthrough_availability)
         self.refresh_walkthrough_availability()
 
@@ -580,15 +585,18 @@ class MainWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(frame)
         layout.setContentsMargins(14, 14, 14, 12)
         layout.setSpacing(6)
+        from rawtims_gui.brand_mark import RAIL_BRAND_ICON_SIZE, BrandMark
         brand = QtWidgets.QLabel(branding.DISPLAY_NAME)
         brand.setObjectName("RailBrand")
+        self.rail_brand_mark = BrandMark(RAIL_BRAND_ICON_SIZE)
+        brand_row = QtWidgets.QHBoxLayout()
+        brand_row.setContentsMargins(0, 0, 0, 0)
+        brand_row.setSpacing(7)
+        brand_row.addWidget(self.rail_brand_mark, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        brand_row.addWidget(brand, 1, QtCore.Qt.AlignmentFlag.AlignVCenter)
         if self.layout_name == "classic":
-            brand_row = QtWidgets.QHBoxLayout()
-            brand_row.addWidget(brand, 1)
-            brand_row.addWidget(self.update_controls)
-            layout.addLayout(brand_row)
-        else:
-            layout.addWidget(brand)
+            brand_row.addWidget(self.update_controls, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(brand_row)
         layout.addWidget(_section_title("Workflow"))
         self.workflow_step_list = QtWidgets.QListWidget()
         self.workflow_step_list.setItemDelegate(_WorkflowRailDelegate(self.workflow_step_list))

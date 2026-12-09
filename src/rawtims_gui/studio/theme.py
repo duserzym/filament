@@ -347,6 +347,9 @@ def _stylesheet(theme: ThemeSpec) -> str:
     #WorkflowActionsInline {{ background: transparent; border: none; }}
     #HeroTitle {{ font-size: 19px; font-weight: 700; }}
     #RailBrand {{ font-size: 18px; font-weight: 700; }}
+    #AboutTitle {{ font-size: 20px; font-weight: 700; color: {theme.text}; }}
+    #AboutVersion {{ font-size: 12px; font-weight: 600; color: {theme.muted}; }}
+    #AboutSummary {{ font-size: 12px; color: {theme.muted}; }}
     #Brand {{ font-size: 24px; font-weight: 700; }}
     #SectionTitle, #MetricLabel, #DetailLabel, #IsotopeElemLabel, #IsotopeSectionLabel {{ color: {theme.muted}; font-size: 10px; font-weight: 600; }}
     #IsotopeSectionLabel {{ font-size: 9px; }}
@@ -373,6 +376,11 @@ def _stylesheet(theme: ThemeSpec) -> str:
     QToolButton:checked, QToolButton[modeToggle="true"]:checked {{ background: {theme.accent_soft}; color: {theme.accent}; }}
 
     QToolButton[compactToggle="true"] {{ padding: 1px; }}
+    QToolButton[railStrip="true"] {{
+        padding: 4px 0 3px 0; min-width: 0; min-height: 0;
+        color: {theme.muted}; font-size: 12px; font-weight: 600;
+    }}
+    QToolButton[railStrip="true"]:hover {{ color: {theme.text}; }}
     QToolButton::menu-indicator {{ image: {icon("down")}; width: 10px; height: 10px; }}
     QPushButton:disabled, QToolButton:disabled {{ color: {theme.faint}; background: {theme.glass}; border-color: {theme.input_border}; }}
     QToolButton[segmentChild="true"], QToolButton[segmentChild="true"]:checked, QToolButton[segmentChild="true"]:disabled {{ background: transparent; border: none; padding: 5px 4px; }}
