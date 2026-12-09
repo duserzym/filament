@@ -979,9 +979,8 @@ class ReviewShell(QtWidgets.QWidget):
         self.work_row = QtWidgets.QHBoxLayout()
         self.work_row.setContentsMargins(0, 0, 0, 0)
         self.work_row.setSpacing(2)
-        self.rail_strip = tool('›', 'Unfold workflow and fractions', self.toggle_rail)
-        self.rail_strip.setFixedWidth(22)
-        self.rail_strip.setStyleSheet('QToolButton { padding: 0; min-width: 0; min-height: 0; }')
+        from rawtims_gui.brand_mark import configure_rail_strip
+        self.rail_strip = configure_rail_strip(tool('›', 'Unfold workflow and fractions', self.toggle_rail))
         self.rail_strip.hide()
         self.work_row.addWidget(self.rail_strip, 0, QtCore.Qt.AlignmentFlag.AlignTop)
         self.work_row.addWidget(old_rail)
