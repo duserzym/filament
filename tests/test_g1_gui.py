@@ -208,11 +208,11 @@ def test_legacy_per_ratio_rule_preview_apply_and_union(window):
     before = a.included.copy()
     proposal = w.preview_rule()
     np.testing.assert_array_equal(a.included, before)
-    assert proposal.evaluation == 'legacy_per_ratio'
+    assert proposal.evaluation == 'one'
+    assert not w.rules_panel.per_ratio_box.isVisibleTo(w)
     w.apply_preview()
-    assert not a.group_consistent()
-    with pytest.raises(FractionError):
-        require_shared_selection(a)
+    assert a.group_consistent()
+    require_shared_selection(a)
     w.undo()
     np.testing.assert_array_equal(a.included, before)
     w.redo()

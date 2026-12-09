@@ -97,6 +97,7 @@ def pytest_sessionfinish(session):
 ''')
     env = {key: value for key, value in os.environ.items()
            if key not in ("PYTHONPATH", "RAWTIMS_TEST_COLLECTION", "RAWTIMS_TEST_MAP_DIR")}
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env["QT_QPA_PLATFORM"] = "offscreen"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
@@ -142,7 +143,8 @@ def test_dark_theme_applies(app):
 
 
 def _run_cli(*arguments, tmp_path):
-    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env["QT_QPA_PLATFORM"] = "offscreen"
     return subprocess.run([sys.executable, "-m", "rawtims_gui.main", *arguments], capture_output=True, text=True,
                           env=env, cwd=tmp_path, timeout=120)

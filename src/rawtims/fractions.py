@@ -114,6 +114,17 @@ class Fraction:
     u_mapping: ElementMapping | None = None
     database_link: DatabaseLink | None = None
 
+    def __setattr__(self, name, value):
+        if name == 'spike_type':
+            value = _normalise_spike_type(value)
+        if name in ('pb_mapping', 'u_mapping') and value is not None:
+            analysis = getattr(self, 'pb' if name == 'pb_mapping' else 'u', None)
+            if analysis is not None and value is not analysis.mapping:
+                analysis.set_mapping(value)
+        object.__setattr__(self, name, value)
+        if name in ('pb', 'spike_type') and getattr(self, 'pb', None) is not None:
+            self.pb.set_spike_type(getattr(self, 'spike_type', None))
+
     def __post_init__(self) -> None:
         if not self.fraction_id or not str(self.fraction_id).strip():
             raise FractionError("a fraction needs a Fraction ID")
@@ -316,8 +327,13 @@ def fraction_row(fraction: Fraction, exported_at: datetime, session_info: Sessio
         run = analysis.run
         mapping = fraction.mapping(element)
         assert mapping is not None
+        if element == 'Pb':
+            analysis.set_spike_type(fraction.spike_type)
         if not allow_legacy_per_ratio:
             require_shared_selection(analysis)
+        elif analysis.frozen:
+            values['Selection Archive'] = 'frozen per_ratio archive; not certified for reduction'
+            notes.append(f'{element}: FROZEN ARCHIVE — original per-ratio selection; not an editable or certified reduction')
         _require(
             mapping.complete,
             f"fraction {fraction.fraction_id!r}: the {element} run {run.raw.name} lacks contract ratios: {mapping.describe_missing()}",
@@ -367,7 +383,19 @@ def fraction_row(fraction: Fraction, exported_at: datetime, session_info: Sessio
         values[f"{element} Cycles Used"] = int(used.sum())
         values[f"{element} Cycles Total"] = run.n_cycles
         values[f"{element} Mean Statistic"] = analysis.settings.stat_mode
-        values[f"{element} Cycle Selection"] = "shared" if analysis.group_consistent() and not analysis.legacy_pending else "per_ratio"
+        exported_masks = [ratio_usable(analysis, entry) for entry in mapped]
+        all_shared = all(np.array_equal(exported_masks[0], mask) for mask in exported_masks[1:])
+        values[f"{element} Cycle Selection"] = "shared" if all_shared else "per_ratio"
+        if element == 'Pb':
+            import json
+            from rawtims.selection import POLICY
+            evidence = analysis.selection_provenance()
+            values['Pb Selection Policy'] = POLICY
+            values['Pb Strict Group Consistent'] = 'true' if evidence['strict_consistent'] else 'false'
+            values['Pb Loose Selection Mismatch'] = 'true' if evidence['loose_mismatch'] else 'false'
+            values['Pb Selection Provenance'] = json.dumps(evidence, separators=(',', ':'), sort_keys=True)
+            if evidence['loose_mismatch']:
+                notes.append('Pb: loose selection mismatch; empirical rho uses overlap cycles; mixed-mask mean covariance is approximate')
         start, note = _iso_start(analysis, fraction.timezone)
         values[f"{element} Run Start"] = start
         if note:

@@ -1,42 +1,37 @@
 # Why one cycle selection?
 
-All ratios mapped for export from one run use the same accepted cycles.
+Within each Pb run, 206/204, 204/205, 206/207, 207/205 and 206/205 share one
+accepted-cycle selection. Inverse and duplicate views share it too. Measured
+202/205 joins this strict group for a 2535 spike. If spike type is unknown and
+202/205 is present, it is included conservatively. Set Spike Type to 535 when
+that is the known tracer: its 202/205 is then loose.
 
-Pb ratios share the 205Pb spike signal, or share another isotope with a ratio
-that uses it. U ratios and their oxide correction share the mass 267 beam.
-Their measurement errors therefore move together. Keeping different cycles for
-each ratio can make the exported errors disagree with the measured correlations.
-A shared selection keeps those errors and correlations on the same footing.
-Pb and U are separate runs and keep separate selections.
+These ratios reuse isotope signals, so their measurement errors move together.
+The shared selection preserves cycle pairing. It does not remove temporal,
+interpolation or systematic uncertainty, or guarantee exact agreement between
+nonlinear products of arithmetic means.
 
-Clicking, dragging a box, rejecting a block, or applying a rule updates the whole
-group. SYNCH is locked for this group. It remains available for other functions.
-Rules always show a preview first. The default evaluates every group ratio and
-rejects any cycle flagged by at least one. You can also evaluate one chosen ratio;
-its flagged cycles still leave the whole group. Undo brings the selection back.
+208/205, non-2535 202/205 and other diagnostic ratios may keep independent
+selections. The measured correlation uses the cycles kept in both ratios.
+A loose mismatch is marked with an asterisk in the matrix and recorded in the
+hand-off. Hover over the matrix for marginal n and pair overlap n; Distributions
+also lists these beside the focused ratio's correlations. Combining overlap rho
+with separate marginal errors approximates mean covariance.
 
-## Evidence from real measurements
+Clicking, box selection or applying a rule to a strict member changes the whole
+strict group. Rejecting a block changes the whole acquisition. Rule detection
+still works per ratio: any strict member's flag rejects that cycle throughout
+the group, from one snapshot. Preview shows cycles lost and the minimum-n guard
+prevents an unusably small result. Expected 4σ is the default when its inputs
+are available. Undo restores the previous selection. Loose ratios can be edited
+independently. U oxide inputs and outputs retain their shared-mask protection;
+Pb and U are separate acquisitions.
 
-Chauvenet selection, P = 0.5 and at least 20 cycles; arithmetic statistics.
-The two correlation columns compare 206/205 with 206/207. They should agree:
-one is measured from common cycles, the other is inferred from exported errors.
-
-| Run | Selection | Cycles used per ratio | Measured correlation | Correlation implied by errors |
-|---|---|---|---|---|
-| KU GHR1 F08b (TIMSDP) | Per ratio | 99 / 98 / 97 / 97 / 99 / 97 | 0.0426 | 0.1117 |
-| | Shared | 97 for all | 0.0426 | 0.0475 |
-| KU GHR1 2020 (IonVantage) | Per ratio | 87 / 86 / 87 / 87 / 87 / 87 | 0.1468 | 0.0854 |
-| | Shared | 85 for all | 0.1543 | 0.1524 |
-| Purdue WH233B z3 | Per ratio | 20 / 19 / 20 / 20 / 20 / 20 | 0.1836 | 0.0229 |
-| | Shared | 19 for all | 0.1836 | 0.1927 |
-| BSU B998 | Per ratio | 94 for all; 208/205 drops cycle 22 instead of 23 | 0.4476 | 0.4458 |
-| | Shared | 93 for all | 0.4468 | 0.4452 |
-
-Shared cycles bring the two correlations into agreement within the expected
-scatter. Small differences remain because the instrument computes each ratio
-from its own sequence of integrations.
-
-Old sessions keep their original selections until you choose **Use the union
-of rejections**. The Export tab's **Compare with legacy Tripoli (per-ratio)**
-view keeps the old arithmetic numbers available for comparison. Those comparison
-numbers never enter the contract export.
+Old projects with a shared strict selection remain editable, including any
+flagged loose mismatches. Projects with split strict selections open **FROZEN**:
+measurements and recorded selections are preserved, and ordinary export is
+blocked. **Unify selection…** shows before/after n, means, 2SE, rho and newly
+rejected rows. Accepting creates a new reduction version referencing the frozen
+parent; undo returns to it. An explicit labelled `per_ratio` archive can preserve
+the original state, but it cannot be made current or reduced as a new-policy
+ID-TIMS hand-off.

@@ -82,7 +82,7 @@ class CycleTableModel(QtCore.QAbstractTableModel):
 
     def flags(self, index: QtCore.QModelIndex) -> QtCore.Qt.ItemFlag:
         flags = super().flags(index)
-        if index.isValid() and index.column() == 0:
+        if index.isValid() and index.column() == 0 and self.analysis is not None and not self.analysis.frozen:
             flags |= QtCore.Qt.ItemFlag.ItemIsUserCheckable
         return flags
 

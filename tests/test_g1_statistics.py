@@ -12,7 +12,7 @@ from rawtims.readers import open_run
 
 def test_only_changed_function_statistics_are_recomputed():
     a = Analysis(open_run(B998))
-    first, other = a.ratio_keys[:2]
+    first, other = a.group_keys[0], '208/205 D'
     before = {k: (a.stats(k), a.block_stats(k), a.block_weighted_mean(k)) for k in (first, other)}
     a.toggle_cycles([4], keys=[first])
     for index, method in enumerate((a.stats, a.block_stats, a.block_weighted_mean)):
@@ -68,17 +68,16 @@ def test_explicit_legacy_per_ratio_masks_still_block_ordinary_export(rule):
     key, other = a.group_keys[:2]
     a.values[:, a.index(key)] = 1
     a.values[-1, a.index(key)] = 10
-    proposal = getattr(a, 'propose_' + rule)([key], per_ratio=True)
-    assert proposal.targets == {key: (a.n_cycles - 1,)}
-    assert proposal.evaluation == 'legacy_per_ratio' and not proposal.synced
-    a.apply_rule(proposal)
-    assert a.included[-1, a.index(other)] and not a.included[-1, a.index(key)]
-    with pytest.raises(FractionError, match='per-ratio selection'):
-        require_shared_selection(a)
-    restored = replay(replace(a.run, values=a.values.copy()), a.history)
-    np.testing.assert_array_equal(restored.included, a.included)
-    a.undo()
+    with pytest.raises(ValueError, match='cannot be split'):
+        getattr(a, 'propose_' + rule)([key], per_ratio=True)
+    assert not a.history and a.group_consistent()
     require_shared_selection(a)
-    a.redo()
-    a.use_union_of_rejections()
-    require_shared_selection(a)
+    # Historical per-ratio effects remain exact and frozen on replay.
+    op = {'op':'toggle_cycles','cycles':[a.n_cycles-1], 'keys':[key], 'include':False,
+          'changed':[[a.n_cycles-1,key]]}
+    restored = replay(replace(a.run, values=a.values.copy()), [op])
+    assert restored.frozen
+    with pytest.raises(FractionError):
+        require_shared_selection(restored)
+    restored.unify_selection()
+    require_shared_selection(restored)

@@ -72,7 +72,7 @@ def test_wall_buttons_share_actions_and_synch_lock(viewer, monkeypatch):
     assert buttons['synch'].defaultAction() is w.synch_action
     assert not buttons['synch'].isEnabled() and buttons['synch'].isChecked()
     assert buttons['synch'].text() == 'SYNCH'
-    assert 'Correlated ratios' in buttons['synch'].toolTip()
+    assert '206/205' in buttons['synch'].toolTip() and 'Loose ratios remain independent' in buttons['synch'].toolTip()
     assert buttons['plots'].menu() is w.function_menu
     w.review_shell.show_inspector_tab(1)
     buttons['stats'].click()

@@ -102,7 +102,8 @@ def test_workspace_open_step_preview_apply_undo_and_discard(window):
     assert c.table.cellWidget(0, 5) is None  # sparks are clipped cell delegates
     assert c.table.item(0, 5).data(QtCore.Qt.ItemDataRole.UserRole)[0]
     c.apply.click()
-    assert window.analysis.group_consistent() and not window.analysis.effective[proposal.cycles[0]].any()
+    assert window.analysis.group_consistent()
+    assert all(not window.analysis.included_for(k)[proposal.cycles[0]] for k in window.analysis.group_keys)
     window.undo()
     np.testing.assert_array_equal(window.analysis.effective, before)
     c.preview.click()
@@ -120,7 +121,7 @@ def test_hidden_wall_preview_clears_before_scrolling(window):
     window.set_plot_mode('ratios')
     window.plot_wall.verticalScrollBar().setValue(window.plot_wall.verticalScrollBar().maximum())
     settle()
-    card = window.plot_wall.cards[-1]
+    card = next(c for c in reversed(window.plot_wall.cards) if c.plot.key in window.analysis.group_keys)
     assert len(card.plot.preview_points.data)
     window.plot_wall.verticalScrollBar().setValue(0)
     window.discard_preview()
@@ -193,7 +194,7 @@ def test_fit_and_keyboard_names(window, theme, width, height):
     settle()
     assert window.size() == QtCore.QSize(width, height)
     for c in window.plot_wall.cards:
-        assert c.distribution_row.height() == 120
+        assert c.distribution_row.height() == (88 if height < 800 else 120)
         assert c.plot.height() >= 152
         assert c.distributions_button.accessibleName()
     window.open_distributions()

@@ -34,7 +34,8 @@ def test_synch_locked_and_free_controls_still_work(window):
     assert not a.included[4, a.index('206/208 D')]
     window.set_synch(True)
     window.request_toggle('206/208 D', [6])
-    assert all(not a.included[6, a.index(k)] for k in a.keys if k not in a.group_keys)
+    assert not a.included[6, a.index('206/208 D')]
+    assert a.included[6, a.index('208/205 D')]  # Pb loose selections stay independent
     assert a.group_consistent()
 
 
@@ -45,13 +46,14 @@ def test_hand_box_block_refresh_every_group_plot(window):
     plot = window.plot_wall.plot('206/205 D')
     plot._on_click(plot.point_of(3), QtCore.Qt.KeyboardModifier.NoModifier)
     assert a.group_consistent()
-    assert all(not p._effective[3] for p in window.plot_wall.plots)
+    assert all(not p._effective[3] for p in window.plot_wall.plots if p.key in a.group_keys)
     rect = QtCore.QRectF(QtCore.QPointF(10.6, -1e9), QtCore.QPointF(13.4, 1e9))
     rows = plot.rows_in(rect)
     plot._on_box(rect, QtCore.Qt.KeyboardModifier.NoModifier)
     assert rows
     for p in window.plot_wall.plots:
-        assert not p._effective[rows].any()
+        if p.key in a.group_keys:
+            assert not p._effective[rows].any()
     window.request_block_toggle(plot.key, 40)
     for p in window.plot_wall.plots:
         assert not p._effective[a.run.block == a.run.block[40]].any()
@@ -61,7 +63,7 @@ def test_hand_box_block_refresh_every_group_plot(window):
     window.undo()
     assert a.included.all() and a.block_included.all()
     window.redo()
-    assert all(not p._effective[3] for p in window.plot_wall.plots)
+    assert all(not p._effective[3] for p in window.plot_wall.plots if p.key in a.group_keys)
 
 
 def test_rules_table_and_one_ratio_preview_match_engine_without_applying(window):
@@ -73,19 +75,19 @@ def test_rules_table_and_one_ratio_preview_match_engine_without_applying(window)
     for row, key in enumerate(a.group_keys):
         assert panel.preview_table.item(row, 0).text() == key
         assert panel.preview_table.item(row, 1).text() == str(len(p.flagged[key]))
-        assert panel.preview_table.item(row, 2).text() == '96→93'
-    assert 'Union: 3' in panel.result_label.text()
+        assert panel.preview_table.item(row, 2).text() == f'{p.before_after[key]["before"]["n"]}→{p.before_after[key]["after"]["n"]}'
+    assert f'Union: {len(p.cycles)}' in panel.result_label.text()
     panel.function_combo.setCurrentIndex(panel.function_combo.findData('one'))
     assert window.current_proposal() is None and not panel.apply_button.isEnabled()
     panel.ratio_combo.setCurrentIndex(panel.ratio_combo.findData('208/205 D'))
     p = window.preview_rule()
-    assert p.evaluation == 'one' and p.keys == ('208/205 D',)
-    assert len(p.cycles) == 2 and len(p.flagged) == 6
-    assert all(plot.preview_rows == frozenset(p.cycles) for plot in window.plot_wall.plots)
+    assert p.evaluation == 'per_function' and p.keys == ('208/205 D',)
+    assert len(p.cycles) == 2 and len(p.flagged) == 1
+    assert all(plot.preview_rows == (frozenset(p.cycles) if plot.key == '208/205 D' else frozenset()) for plot in window.plot_wall.plots)
     assert not a.history
     np.testing.assert_array_equal(a.included, before)
     window.apply_preview()
-    assert a.group_consistent() and a.stats('206/204 D').n_used == 94
+    assert a.group_consistent() and a.stats('206/204 D').n_used == 96 and a.stats('208/205 D').n_used == 94
 
 
 def test_why_link_opens_plain_language_document_nonmodally(window):
@@ -94,8 +96,10 @@ def test_why_link_opens_plain_language_document_nonmodally(window):
     dialogs = window.findChildren(QtWidgets.QDialog)
     assert len(dialogs) == 1 and not dialogs[0].isModal()
     text = dialogs[0].findChild(QtWidgets.QTextBrowser).toPlainText()
-    assert 'All ratios mapped for export from one run use the same accepted cycles.' in text
-    assert 'BSU B998' in text and '0.4468' in text
+    assert 'Within each Pb run, 206/204' in text
+    assert '208/205' in text and 'independent' in text
+    assert 'Unify selection' in text and 'FROZEN' in text
+    assert 'overlap n' in text and 'Expected 4σ' in text
     dialogs[0].close()
 
 
@@ -106,7 +110,7 @@ def test_legacy_session_notice_union_button_and_export_block(window, tmp_path):
     a = window.analysis
     assert window.legacy_bar.isVisibleTo(window)
     text = window.legacy_notice.text()
-    assert 'per-ratio selection (legacy)' in text
+    assert 'FROZEN legacy reduction' in text
     for key, cycles in a.group_differences().items():
         assert f'{key}:' in text
         assert all(str(c) in text for c in cycles)
@@ -116,6 +120,7 @@ def test_legacy_session_notice_union_button_and_export_block(window, tmp_path):
     assert window.save_contract_csv(str(tmp_path / 'blocked.csv')) is None
     np.testing.assert_array_equal(a.included, original)
     n = len(a.history)
+    QtCore.QTimer.singleShot(0, lambda: QtWidgets.QApplication.activeModalWidget().accept())
     window.legacy_union_button.click()
     assert len(a.history) == n + 1 and a.group_consistent()
     assert not window.legacy_bar.isVisibleTo(window) and window.export_panel.save_button.isEnabled()

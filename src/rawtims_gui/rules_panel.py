@@ -32,8 +32,9 @@ RULES = {"chauvenet": "Java Chauvenet (one pass)", "k_sigma": "k-σ, iterative",
          "expected_sigma_3": "3 × expected σ (one pass)"}
 SCOPES = {"run": "Whole run", "block": "Per block"}
 FUNCTION_SETS = {"mapped": "Group union", "one": "One chosen ratio", "plotted": "Plotted functions"}
-SHARED_SELECTION_TOOLTIP = ("Correlated ratios share one cycle selection: their errors are correlated through "
-                            "205Pb (Pb) or the 267 beam (U).")
+SHARED_SELECTION_TOOLTIP = ("Pb 206/204, 204/205, 206/207, 207/205 and 206/205 share one selection; "
+                            "202/205 joins for 2535 or unknown spike type. Loose ratios remain independent. "
+                            "U oxide inputs and outputs retain their shared selection.")
 TRIPOLI_NOTE = ("Tripoli's Chauvenet: raw cycle values (not ln r), each function on its own upstream (no SYNCH), "
                 "one pass, only with n ≥ 20 included values, P = 0.5.")
 SETTING_LABELS = {
@@ -199,7 +200,7 @@ class RulesPanel(QtWidgets.QWidget):
         self.per_ratio_box = QtWidgets.QCheckBox("Per-ratio masks (legacy)")
         self.per_ratio_box.setToolTip("Legacy rules only. Reject separately in each evaluated ratio; ordinary export is blocked while group masks differ. Use the union of rejections before hand-off.")
         self.per_ratio_box.toggled.connect(self._edited)
-        form.addRow(self.per_ratio_box)
+        self.per_ratio_box.hide()
         self.ratio_combo.currentIndexChanged.connect(self._edited)
         self.synch_box = QtWidgets.QCheckBox("SYNCH (union in all)")
         self.synch_box.setObjectName("RuleSynch")
@@ -306,7 +307,7 @@ class RulesPanel(QtWidgets.QWidget):
             "scope": self.scope_combo.currentData(),
             "function_set": self.function_combo.currentData(),
             "ratio_key": self.ratio_combo.currentData(),
-            "per_ratio": self.per_ratio_box.isChecked() and self.rule_combo.currentData().startswith("legacy_"),
+            "per_ratio": False,
         }
 
     def set_rule(self, rule: str) -> None:
@@ -321,7 +322,7 @@ class RulesPanel(QtWidgets.QWidget):
             self.scope_combo.setCurrentIndex(self.scope_combo.findData('run'))
         self.param_stack.setCurrentIndex(2 if rule == "legacy_two_sigma" else 1 if rule == "k_sigma" else 0)
         self.min_n.setVisible(rule == "chauvenet")
-        self.per_ratio_box.setVisible(rule.startswith("legacy_"))
+        self.per_ratio_box.hide()
 
     def _rule_changed(self, *_args) -> None:
         self._show_limits()
@@ -339,6 +340,9 @@ class RulesPanel(QtWidgets.QWidget):
 
     def _objective_availability(self):
         analysis = getattr(self, '_analysis', None)
+        if analysis is not None and analysis.frozen:
+            self.preview_button.setEnabled(False)
+            return
         if analysis is None or not self.rule_combo.currentData().startswith('expected_'):
             if analysis is not None:
                 self.preview_button.setEnabled(True)
@@ -358,7 +362,7 @@ class RulesPanel(QtWidgets.QWidget):
         self._analysis = analysis
         self._loading = True
         try:
-            enabled = analysis is not None
+            enabled = analysis is not None and not analysis.frozen
             for widget in (self.rule_combo, self.param_stack, self.scope_combo, self.function_combo, self.synch_box, self.preview_button):
                 widget.setEnabled(enabled)
             if analysis is not None:
@@ -378,7 +382,7 @@ class RulesPanel(QtWidgets.QWidget):
                 self.synch_box.setText("SYNCH · locked" if group else "SYNCH (free functions)")
                 self.synch_box.setToolTip(SHARED_SELECTION_TOOLTIP if group else "Apply the union to free functions only")
                 chosen = self.ratio_combo.currentData()
-                wanted = analysis.group_keys
+                wanted = list(dict.fromkeys([*analysis.group_keys, *analysis.ratio_keys]))
                 if [self.ratio_combo.itemData(i) for i in range(self.ratio_combo.count())] != wanted:
                     self.ratio_combo.clear()
                     for key in wanted:
@@ -394,7 +398,7 @@ class RulesPanel(QtWidgets.QWidget):
             self._show_limits()
         finally:
             self._loading = False
-        self.apply_button.setEnabled(proposal is not None and not proposal.is_empty)
+        self.apply_button.setEnabled(proposal is not None and not proposal.is_empty and not analysis.frozen)
         self.discard_button.setEnabled(proposal is not None)
         self.result_list.clear()
         has_table = proposal is not None and bool(proposal.before_after)

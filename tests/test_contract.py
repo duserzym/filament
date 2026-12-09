@@ -114,7 +114,7 @@ def _doc_table_names() -> tuple[set[str], set[str]]:
 def test_every_contract_table_column_is_known_and_every_known_column_is_in_the_contract():
     named, ratios = _doc_table_names()
     assert ratios == set(PB_RATIOS) | set(U_RATIOS)
-    assert len(named) == 66  # 8 identity, 8 setup, 33 provenance, 17 database/chemistry
+    assert len(named) == 71  # 8 identity, 8 setup, 33 provenance, 17 database/chemistry
     assert named <= set(COLUMN_NAMES)
     for name in COLUMN_NAMES:  # every non-ratio column comes from a contract table
         if name.endswith((" Mean", " % Standard Error")) or name.startswith("rho "):
@@ -335,10 +335,10 @@ def test_missing_mean_statistic_reads_as_arithmetic(prefix):
     assert "Mean Statistic" not in csv_text([row])
 
 
-def test_clarification_11_contract_hash_and_sibling_copy():
+def test_clarification_12_contract_hash_and_sibling_copy():
     import hashlib
-    expected = "6faeceb9193937e86ebac30e4e6d75c07c2bd80d0ba52efa8fb9ecf19f53081a"
+    expected = "b3a61b4df05e627828fe95d6fe5b3c71d96c2749daf7a9123a5363b6dd5267b1"
     assert hashlib.sha256(CONTRACT_DOC.read_bytes()).hexdigest() == expected
-    sibling = ROOT.parent / "IDTIMS_UPbRPy" / "docs" / CONTRACT_DOC.name
+    sibling = ROOT.parent / "IDTIMS_UPbRPy-strict" / "docs" / CONTRACT_DOC.name
     if sibling.is_file():
         assert CONTRACT_DOC.read_bytes() == sibling.read_bytes()

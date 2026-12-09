@@ -54,8 +54,7 @@ def reduction_diff(analysis, run, params):
     changes = [f"{key}: {old.get(key)} → {new.get(key)}" for key in sorted(old.keys() | new.keys())
                if old.get(key) != new.get(key)]
     after = Analysis(run, analysis.settings)
-    after.included[:] = analysis.included
-    after.block_included[:] = analysis.block_included
+    after._copy_selection_from(analysis)
     after.mapping = analysis.mapping
     ratios = []
     if analysis.mapping:

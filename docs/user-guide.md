@@ -679,3 +679,33 @@ truth](p8-mcmc1-forward-model.md) before interpreting these diagnostics.
 ## Database reduction publication
 
 Use the **Database** menu to attach run evidence, open fractions by fraction/sample/batch UUID, publish ratio drafts or make them current, and send queued offline work. Run matching and rerun selection require explicit confirmation. See [Attach runs and publish ratios to upbdb](database-publication.md) for the complete workflow, offline behavior and headless command line.
+
+## Strict Pb selection and live correlations
+
+Pb 206/204, 204/205, 206/207, 207/205 and 206/205 share one enforced cycle
+selection, including inverse and duplicate Pb views. Rejecting any member rejects
+the cycle throughout that group. 202/205 joins for 2535 tracers; with unknown
+spike type it joins conservatively. Set the fraction's Spike Type to 535 to use
+202/205 independently. 208/205 and diagnostics remain independently selectable.
+U oxide inputs/outputs and DS74 IC/DS retain their existing shared selection.
+
+Expected 4σ remains the default when verified expected-noise inputs exist.
+Other rules keep their own detection predicates; strict members apply the union
+of their flags once. Preview shows the retained n and error changes before Apply.
+Rules refuse an application below minimum n.
+
+The ratio summary shows a symmetric **measured/empirical rho** matrix even before
+the hand-off row is complete. Filled group markers identify strict members; an
+asterisk identifies unequal selections. Hover for marginal n and overlap n. The
+Distributions view lists the focused ratio's correlations with marginal and
+overlap counts. Rho is recalculated on shared retained cycles; mixed-mask mean
+covariance remains approximate. Expected noise is a separate modelled diagnostic.
+
+Old sessions and Tripoli projects with equal strict selections remain editable,
+including loose mismatches. A strict-inconsistent project opens **FROZEN**, with
+its existing numbers and selections preserved. **Unify selection…** previews
+newly rejected rows, n, means, 2SE and rho. Creating the unified version preserves
+its frozen parent; Undo returns to that parent and Redo restores the child.
+Ordinary hand-off, clipboard and cycle exports refuse frozen reductions. The
+explicit archive API or publish CLI `--archive-per-ratio` labels preserved
+per-ratio results as an archive, which ID-TIMS refuses to reduce.

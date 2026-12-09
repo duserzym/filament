@@ -257,6 +257,72 @@ the conditions as numbers; the reduction app never holds database credentials. T
 authoritative. A reader with database access may compare and report differences, but must
 not rewrite the copied values silently.
 
+## Clarification 12 — enforced strict Pb selection and covariance evidence
+
+`Pb Cycle Selection` keeps its original meaning: `shared` only when **all exported
+Pb effective masks are identical**, `per_ratio` otherwise, and missing means
+unknown. Equal counts alone do not establish equal cycle identities.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `Pb Selection Policy` | text | Versioned policy identifier, currently `filament-strict/1`. |
+| `Pb Strict Group Consistent` | text | `true` or `false`; missing = unknown. Engine-derived, never a user declaration. |
+| `Pb Loose Selection Mismatch` | text | `true` or `false`; missing = unknown. Engine-derived equality check of effective selections involving loose exported ratios. |
+| `Pb Selection Provenance` | text (JSON) | Groups, strict member keys, isotope orientations, retained-row SHA-256 per member/group, per-group n, pair overlap n, statistics/1SE basis, selection revision and reduction version/parent. |
+| `Selection Archive` | text | Explicit frozen `per_ratio` archive label; never a certified editable reduction. |
+
+For `filament-strict/1`, one Pb acquisition has the strict group 206/204 (A),
+204/205 (E), 206/207 (B), 207/205 (D), and **direct** 206/205 (C). Exact Pb
+isotope inverse and duplicate views inherit membership, independently of mapping.
+202/205 (G) joins for 2535 tracers; with unknown tracer type and G present, G is
+conservatively strict. Contract `Spike Type` takes precedence, then recognized
+spike/tracer metadata (2535 or 535); an unrecognized type remains unknown.
+208/205 (F), non-2535 G, contaminant/raw diagnostic functions and other unmapped
+ratios remain loose unless explicitly mapped to a strict member. Separate Pb/U
+acquisitions never share masks. U oxide input/output and DS74 IC/DS protection
+and the DS74 wire schema are unchanged.
+
+An editable strict group has one revisioned selection, shared block decisions
+and shared validity. Every manual/rule/API edit applies to that group. Detectors
+retain their per-ratio predicates and use one pre-edit snapshot; any strict
+member flag rejects the row group-wide. The expected 4σ rule remains the default
+when verified expected-noise inputs exist. Invalid values cannot be reinstated.
+A strict-inconsistent legacy project is frozen without rerunning filters or
+altering stored measurements. Only an explicit before/after Unify selection
+migration creates a child reduction with the strict rejection union; undo returns
+to its frozen parent. Loose selections survive migration unchanged.
+
+The provenance JSON includes `groups`, `strict_members`, `members` (each with
+`orientation`, `n`, `retained_rows_sha256`), `pair_overlap_n`, `statistics`, `se`,
+`rho`, `revision`, `reduction_version`, and `parent`. Hashes cover the raw source
+SHA-256 and the ordered retained 0-based row positions, so repeated instrument
+cycle labels cannot alias. Member n/hash entries are the per-group evidence for
+all members in that group. Hashes establish identity, not measurement quality.
+The engine derives flags and provenance from its effective masks at export.
+
+Existing rho columns remain **empirical overlap Pearson correlations**, arithmetic
+or log according to the declared statistics basis. Marginal errors remain
+empirical 1SE. A loose mismatch requires disclosure of both marginal n and pair
+overlap n; using overlap rho with separate marginal SEs is an approximation for
+mean covariance and is not guaranteed to be jointly PSD. Undefined rho stays
+missing, never zero. Temporal/interpolation and systematic model covariance is
+separate and must be labelled modelled; no absolute model covariance is silently
+inserted into an empirical rho column.
+
+ID-TIMS reads the optional evidence, blocks an inconsistent new-policy strict
+group in both engine and UI, checks retained hashes/counts/orientations and
+statistics basis where supplied, and discloses loose mismatch or unknown evidence.
+Existing linked-error feasibility and full PSD checks remain. New-policy input
+covariance is never repaired by clipping, zeroing or jitter. Old-format rows
+without these columns retain their existing behavior and unknown selection status.
+For 2535 rows measured 202/205 covariance with supported Pb primitives is carried
+through FPb = (1 − R25t/R25m)/3 using dFPb/dR25m = R25t/(3 R25m²).
+Tracer cross terms use dFPb/dR25t = −1/(3 R25m); its existing measured/tracer
+variance terms are counted once. Redundant D/E ratios are not added as independent
+observations. Missing cross terms remain explicit assumptions, not invented zero
+measurements. Consumers must negotiate this policy before certifying `per_ratio`
+rows as strict-consistent hand-offs.
+
 ## Legacy (reader side only)
 
 A CSV without a `Contract` column is read in today's IDTIMS_UPbRPy/Tripoli layout

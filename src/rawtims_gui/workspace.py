@@ -188,9 +188,14 @@ class Workspace:
                 mapping, source = self._resolve(analysis)
             except MappingError:
                 mapping, source = None, "proposed"
-            if self._restoring:
+            if analysis.frozen:
+                # A frozen parent's resolved mapping is archival evidence, not
+                # an invitation to adopt a new proposal while rendering it.
+                mapping = analysis.mapping
+                source = 'proposed'
+            elif self._restoring:
                 data = _ratios_of(mapping)
-                analysis.restore_mapping(data.to_dict() if data is not None else None)
+                analysis._restore_mapping(data.to_dict() if data is not None else None)
             else:
                 analysis.set_mapping(mapping)
             self._mappings[id(analysis)] = (key, analysis.mapping, source)

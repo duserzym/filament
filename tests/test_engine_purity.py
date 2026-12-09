@@ -26,6 +26,7 @@ print(json.dumps({"imported": names, "roots": roots}))
 
 def test_importing_every_engine_module_loads_no_gui_or_network_package():
     env = {key: value for key, value in os.environ.items() if key not in ("PYTHONPATH", "RAWTIMS_BLOCK_IMPORTS")}
+    env["PYTHONPATH"] = str(ROOT / "src")
     result = subprocess.run([sys.executable, "-c", IMPORT_ALL], capture_output=True, text=True, env=env, timeout=120, cwd=ROOT)
     assert result.returncode == 0, result.stderr
     import json

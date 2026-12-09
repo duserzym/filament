@@ -78,6 +78,8 @@ def test_plot_semantics_on_both_layouts(window, theme):
     window.request_toggle('206/204 D', rejected)
     off_rows = np.flatnonzero(a.run.block == 4)
     window.request_block_toggle('206/204 D', int(off_rows[0]))
+    if hasattr(window.plot_wall, "refresh_diagnostics"):
+        window.plot_wall.refresh_diagnostics()
     palette = plot_palette()
     for p in window.plot_wall.plots:
         assert p.backgroundBrush().color() == theme_color(palette.background)
@@ -85,7 +87,7 @@ def test_plot_semantics_on_both_layouts(window, theme):
             axis = p.getPlotItem().getAxis(name)
             assert axis.pen().color() == theme_color(palette.axisLine)
             assert axis.textPen().color() == theme_color(palette.axisText)
-        for row in rejected + off_rows.tolist():
+        for row in (rejected if p.key in a.group_keys else []) + off_rows.tolist():
             assert p.points.data['symbol'][row] == 's'
             assert p.points.data['brush'][row].style() == QtCore.Qt.BrushStyle.SolidPattern
             assert p.points.data['brush'][row].color() == theme_color(palette.background)

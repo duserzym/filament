@@ -109,16 +109,15 @@ def test_user_values_never_overwritten_and_differences_reported():
     assert len(warnings) == 6 and all("your value is kept" in w for w in warnings)
 
 
-def test_unlinked_csv_byte_identical_to_pre_database_writer():
-    # SHA256 generated with the original fractions.py and contract.py writer at
-    # the task's starting revision, using this fixed fixture and export time.
+def test_unlinked_csv_policy_snapshot_without_database_columns():
+    # SHA256 pins the policy-aware writer using this synthetic fixture and export time.
     # Normalize only the app version to that baseline; every CSV byte remains
     # covered while ordinary release bumps do not invalidate this regression.
     row = fraction_row(fraction(), STAMP)
     assert row.get("Raw App") == RAW_APP_LABEL
     row.values["Raw App"] = "filament 0.1.0"
     text = csv_text([row])
-    assert hashlib.sha256(text.encode()).hexdigest() == "23909997d37f755dc9e003425f03a513be2d63351d983e47ebbf78ec16be3207"
+    assert hashlib.sha256(text.encode()).hexdigest() == "3fec467d52742d3c557b4de77cb2e4d9d7b05ac4dae9fa4bd1ff8cb91fe3e47f"
     assert "Fraction UID" not in text and "Database Server" not in text
 
 

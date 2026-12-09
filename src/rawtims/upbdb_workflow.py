@@ -427,7 +427,7 @@ def prepare_publication(fraction, context, state: SessionState, *, author_id, al
         if analysis.legacy_pending:
             if not allow_legacy:
                 raise ValueError('Legacy per-ratio masks need explicit approval before publication')
-            warnings.append(f'{element}: strict Tripoli replay; legacy per-ratio masks retained')
+            warnings.append(f'{element}: FROZEN ARCHIVE; legacy per-ratio masks retained; not certified')
     if fraction.u is None:
         warnings.append('Pb-only fraction: U run is unavailable')
     if fraction.pb is None:
@@ -578,8 +578,21 @@ def publication_changes(spec, parent_row=None, parent_parameters=None, parent_se
                 'ratios': diff(old, row), 'warnings': spec['warnings']}
 
 
+def _publication_selection_guard(spec, make_current):
+    row = parse_canonical(spec['canonical_row'])
+    archive = bool(row.get('Selection Archive'))
+    historical_split = any(r.get('legacy_pending') for r in spec.get('session', {}).get('runs', []))
+    legacy = historical_split or str(row.get('Pb Strict Group Consistent')).lower() == 'false'
+    legacy |= not row.get('Pb Selection Policy') and row.get('Pb Cycle Selection') == 'per_ratio'
+    if legacy and not archive:
+        raise ValueError('Legacy per-ratio strict masks require a labelled archive; prepare publication again')
+    if make_current and archive:
+        raise ValueError('A frozen archive cannot be made the current reduction')
+
+
 def queue_publication(client, spec, *, make_current=False):
     """Durable intent before network writes; author/parent/content are pinned."""
+    _publication_selection_guard(spec, make_current)
     if spec['session']['upbdb_publication']['server'] != client.server:
         raise ValueError('Publication belongs to another database server')
     key = 'outbox:ratio:' + sha256(canonical_json({'spec': spec, 'make_current': make_current}))
@@ -596,6 +609,7 @@ def send_publication(client, key):
     if intent['state'] == 'sent':
         return intent['revision']
     spec = intent['spec']
+    _publication_selection_guard(spec, intent['make_current'])
     try:
         revision = intent.get('revision')
         if not revision:

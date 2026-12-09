@@ -253,10 +253,12 @@ def test_one_available_ratio_can_share_targets_with_unavailable_diagnostics(tmp_
     original = simulate(tmp_path, n=60, outlier_cycle=7)
     run = replace(original.run, provenance={**original.run.provenance, 'expected_sigma_inputs': {}})
     analysis = Analysis(run)
+    # Loose Faraday temperature diagnostics no longer disable the strict detector.
+    assert analysis.propose_expected_sigma_k()
     with pytest.raises(ExpectedUnavailable, match='temperature'):
-        analysis.propose_expected_sigma_k()
+        analysis.propose_expected_sigma_k(['208/205 D'])
     proposal = analysis.propose_expected_sigma_k(['206/205 D'])
     assert 7 in proposal.cycles
-    assert '208/205 D' in proposal.params['unavailable_diagnostics']
+    assert '208/205 D' not in proposal.group_keys
     analysis.apply_rule(proposal)
     assert all(not analysis.included[7, analysis.index(k)] for k in analysis.group_keys)

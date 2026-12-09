@@ -242,7 +242,8 @@ class SharedBlocks(QtWidgets.QWidget):
                 cell.setToolTip(base_tip)
                 cell.setAccessibleName(base_name)
             included = self._block_included.get(block, True)
-            set_style(cell, self._cell_style(included, flagged=bool(stats and stats.flags)))
+            cell._diagnostic_flag = bool(stats and stats.flags)
+            set_style(cell, self._cell_style(included, flagged=cell._diagnostic_flag))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -315,7 +316,7 @@ class SharedBlocks(QtWidgets.QWidget):
                         'Click / Space: toggle · Shift-click / drag: block range · ← →: move')
             self._base_tips[block] = base_tip
             cell.setToolTip(base_tip)
-            set_style(cell, self._cell_style(bool(included), flagged=False))
+            set_style(cell, self._cell_style(bool(included), flagged=getattr(cell, "_diagnostic_flag", False)))
         self.align_axis()
 
 
@@ -637,9 +638,10 @@ class ReviewPlotWall(PlotWall):
                 # Hidden cards retain current mask/selection metadata. Their graphics
                 # catch up before scrolling into view, or in the coalesced quiet phase.
                 card._pending_state = state
+                card._pending_ranges = plot.view_box.viewRange()
                 plot._state = state
                 plot._effective = state.analysis.included_for(plot.key)[plot.rows_shown].copy()
-                plot.preview_rows = frozenset(state.preview.get(plot.key, ()))
+                plot.set_preview(frozenset(state.preview.get(plot.key, ())))
                 plot.selected_rows = state.selection
         self.shared_blocks.refresh(state.analysis)
         self.diagnostic_timer.start()
@@ -668,9 +670,7 @@ class ReviewPlotWall(PlotWall):
         if self.state:
             for card in self.cards:
                 if getattr(card, '_pending_state', None) is not None:
-                    card.plot.update_state(self.state)
-                    card._pending_state = None
-                    card.refresh(self.state)
+                    self._flush_pending(card)
                 if getattr(card.distribution_row, 'pending', False):
                     card.refresh(self.state)
             if self.cards:
@@ -681,19 +681,27 @@ class ReviewPlotWall(PlotWall):
         bounds = QtCore.QRect(card.mapTo(self.viewport(), QtCore.QPoint()), card.size())
         return card.isVisibleTo(self) and area.intersects(bounds)
 
+    def _flush_pending(self, card):
+        # A user can zoom while a hidden card awaits its quiet refresh. That
+        # delayed mask redraw must not reset the linked wall's newer view.
+        ranges = card.plot.view_box.viewRange()
+        preserve = ranges != getattr(card, '_pending_ranges', ranges)
+        state = card._pending_state
+        card.plot.update_state(state)
+        card.refresh(state)
+        card._pending_state = None
+        if preserve:
+            card.plot.view_box.setRange(xRange=ranges[0], yRange=ranges[1], padding=0)
+
     def refresh_visible(self, *_args):
         for card in self.cards:
             if getattr(card, '_pending_state', None) is not None and self.in_view(card):
-                card.plot.update_state(card._pending_state)
-                card.refresh(card._pending_state)
-                card._pending_state = None
+                self._flush_pending(card)
 
     def plot(self, key):
         for card in self.cards:
             if card.plot.key == key and getattr(card, '_pending_state', None) is not None:
-                card.plot.update_state(card._pending_state)
-                card.refresh(card._pending_state)
-                card._pending_state = None
+                self._flush_pending(card)
         return super().plot(key)
 
     def apply_theme(self):
@@ -739,8 +747,12 @@ class ReviewPlotWall(PlotWall):
         rows = max(1, (len(visible) + columns - 1) // columns)
         spacing = self.grid.spacing()
         available = self.viewport().height()
-        base_height = 216 if stacked else CARD_SIZE.minimum.height()
-        minimum_height = base_height + (120 if any(c.row_button.isChecked() and not c.row_button.isHidden() for c in visible) else 0)
+        compact = self.window().height() < 800
+        distribution_height = 88 if compact else 120
+        for card in visible:
+            card.distribution_row.setFixedHeight(distribution_height)
+        base_height = 216 if stacked or compact else CARD_SIZE.minimum.height()
+        minimum_height = base_height + (distribution_height if any(c.row_button.isChecked() and not c.row_button.isHidden() for c in visible) else 0)
         bottom = visible[-1].plot
         if self.shared_blocks.plot is not bottom:
             self._bind_shared_blocks(bottom)
@@ -1167,7 +1179,7 @@ class ReviewShell(QtWidgets.QWidget):
             self.restore_all()
             self.owner.select_run(*data)
 
-    def refresh(self):
+    def refresh(self, *, statuses=None):
         window = self.owner
         self.sync_wall_controls()
         self.picker.blockSignals(True)
@@ -1188,7 +1200,8 @@ class ReviewShell(QtWidgets.QWidget):
                 self.picker.setCurrentIndex(index)
         self.picker.blockSignals(False)
         if window.current:
-            state, reasons = window.workspace.fraction_status(window.current[0])
+            state, reasons = (statuses[id(window.current[0])] if statuses is not None
+                              else window.workspace.fraction_status(window.current[0]))
             used, total = window.cycles_used()
             self.state.setText(f'● {state.capitalize()} · {used}/{total} cycles used · History {window.analysis.history_count}'
                                + (' · redo available' if window.analysis.can_redo else '')

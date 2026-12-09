@@ -243,7 +243,7 @@ def test_refined_cycle_symbols_and_full_click_target(viewer, layout, theme, cont
 
     for plot in wall.plots:
         assert_square(plot, 10, True)
-        assert_square(plot, 20, False)
+        assert_square(plot, 20, bool(viewer.analysis.included_for(plot.key)[20]))
         assert plot.points.opts['pxMode']
     plot = wall.plots[0]
     assert CLICK_RADIUS_PX >= 10

@@ -952,6 +952,10 @@ class DistributionsWorkspace(QtWidgets.QWidget):
         self.expected.setWordWrap(True)
         expected_layout.addWidget(self.expected)
         panel.addWidget(self.expected_box)
+        self.correlations = QtWidgets.QLabel()
+        self.correlations.setWordWrap(True)
+        self.correlations.setObjectName('FocusedMeasuredCorrelations')
+        panel.addWidget(self.correlations)
 
         # Preview / Apply / Discard action row
         buttons = QtWidgets.QHBoxLayout()
@@ -1132,6 +1136,8 @@ class DistributionsWorkspace(QtWidgets.QWidget):
         if self.key not in self.keys():
             self.open()
             return
+        from rawtims_gui.correlations import focused_correlations
+        self.correlations.setText(focused_correlations(self.owner.analysis, self.key))
         state = self.owner._state()
         self.plot.update_state(state)
         proposal = self.owner.current_proposal()
@@ -1159,7 +1165,7 @@ class DistributionsWorkspace(QtWidgets.QWidget):
         self.summary.setText(f"{summary_head}    {summary_tail}")
         set_style(self.summary, f"color: {pal.text}; font-size: 12px; font-weight: 600;")
 
-        self.preview.setEnabled(bool(result) and all(k in a.expected_sigma().factors for k in (a.group_keys or [self.key])))
+        self.preview.setEnabled(not a.frozen and bool(result) and all(k in a.expected_sigma().factors for k in (a.group_keys or [self.key])))
         self.rule.setEnabled(self.preview.isEnabled())
         self._update_cut_field()
 

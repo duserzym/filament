@@ -154,8 +154,8 @@ def test_click_rejects_through_the_history_with_undo_and_redo(b998):
     plot._on_click(plot.point_of(20), NO_MODIFIER)
     op = analysis.history[-1]
     assert op["op"] == "toggle_cycles" and op["cycles"] == [20] and op["include"] is False
-    assert op["keys"] == B998_MAPPED  # SYNCH on: every mapped function
-    assert all(not analysis.included[20, analysis.index(key)] for key in B998_MAPPED)
+    assert op["keys"] == analysis.group_keys  # SYNCH on: every mapped function
+    assert all(not analysis.included[20, analysis.index(key)] for key in analysis.group_keys)
     assert analysis.included[20, analysis.index("206/208 D")]
     assert analysis.stats("206/204 D").n_used == 95
     assert window.stats_panel.table.item(0, 3).text() == "95/96"
@@ -184,7 +184,7 @@ def test_synch_off_cannot_disable_the_group_mask(b998):
     assert analysis.settings.synced and not window.synch_action.isEnabled() and analysis.history == []
     plot = window.plot_wall.plot("206/207 D")
     plot._on_click(plot.point_of(30), NO_MODIFIER)
-    assert analysis.history[-1]["keys"] == B998_MAPPED
+    assert analysis.history[-1]["keys"] == analysis.group_keys
     assert not analysis.included[30, analysis.index("206/207 D")]
     assert not analysis.included[30, analysis.index("206/204 D")]
     window.undo_action.trigger()
@@ -243,7 +243,7 @@ def test_table_selection_and_points_follow_each_other(b998):
     assert table.selected_rows() == [5, 6, 9]
     # Unticking Include in the table is the same synced toggle as a click.
     model.setData(model.index(12, 0), QtCore.Qt.CheckState.Unchecked, QtCore.Qt.ItemDataRole.CheckStateRole)
-    assert window.analysis.history[-1]["cycles"] == [12] and window.analysis.history[-1]["keys"] == B998_MAPPED
+    assert window.analysis.history[-1]["cycles"] == [12] and window.analysis.history[-1]["keys"] == window.analysis.expanded_keys(B998_MAPPED)
     assert model.data(model.index(12, 0), QtCore.Qt.ItemDataRole.CheckStateRole) == QtCore.Qt.CheckState.Unchecked
 
 

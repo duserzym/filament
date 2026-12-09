@@ -180,6 +180,7 @@ def block_weighted_mean(
     ratio_mode: StatMode = "arithmetic",
     block_included: dict[int, bool] | None = None,
     convention: Literal["tripoli", "standard"] = "tripoli",
+    _per_block: dict[int, Stats] | None = None,
 ) -> WeightedMean:
     """Weighted mean of the block means, with an MSWD-like dispersion statistic. Not the default statistic.
 
@@ -199,7 +200,7 @@ def block_weighted_mean(
     """
     if convention not in ("tripoli", "standard"):
         raise ValueError(f"unknown convention {convention!r}")
-    per_block = block_stats(values, include, block, is_ratio=is_ratio, ratio_mode=ratio_mode)
+    per_block = _per_block if _per_block is not None else block_stats(values, include, block, is_ratio=is_ratio, ratio_mode=ratio_mode)
     mode = mode_for(is_ratio, ratio_mode)
     means, spreads = [], []
     for number, stats in per_block.items():

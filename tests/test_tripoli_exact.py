@@ -140,7 +140,7 @@ def test_clipboard_uses_legacy_only_for_replayed_projects_and_keeps_contract_row
     assert imported.stats(names[0]) == stable
     after = fraction_row(f, when).values
     # Provenance Notes may change; every scientific contract cell stays stable.
-    assert {k: v for k, v in before.items() if k != 'Notes'} == {k: v for k, v in after.items() if k != 'Notes'}
+    assert {k: v for k, v in before.items() if k not in ('Notes', 'Pb Selection Provenance')} == {k: v for k, v in after.items() if k not in ('Notes', 'Pb Selection Provenance')}
     imported.undo()
     assert not is_legacy_replay(imported)
 

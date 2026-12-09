@@ -657,8 +657,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.legacy_notice = ElidedLabel()
         self.legacy_notice.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         legacy_layout.addWidget(self.legacy_notice)
-        self.legacy_union_button = QtWidgets.QPushButton("Use the union of rejections")
-        self.legacy_union_button.clicked.connect(self.use_union_of_rejections)
+        self.legacy_union_button = QtWidgets.QPushButton("Unify selection…")
+        self.legacy_union_button.clicked.connect(self.preview_unify_selection)
         legacy_layout.addWidget(self.legacy_union_button)
         self.legacy_bar.hide()
         layout.addWidget(self.legacy_bar)
@@ -765,6 +765,9 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             layout.addLayout(top)
 
+        from rawtims_gui.correlations import CorrelationPanel
+        self.correlation_panel = CorrelationPanel()
+        layout.addWidget(self.correlation_panel)
         bar = QtWidgets.QFrame()
         bar.setObjectName("PlotControlBar")
         self.plot_control_bar = bar
@@ -1278,10 +1281,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if state is not None and self.plot_mode != "table":
             self.plot_wall.refresh(state, rebuild=rebuild)
         self.cycle_table.cycle_model.set_preview(self.preview_rows())
+        self.correlation_panel.refresh(self.analysis)
         self.stats_panel.update_stats(self.analysis, self.mapping, self.stats_keys())
         self.rules_panel.update_panel(self.analysis, self.current_proposal())
         self._refresh_corrections()
-        self._refresh_export()
+        reports = self._refresh_export()
         self._sync_controls()
         self._update_titles()
         self._refresh_legacy_notice()
@@ -1291,7 +1295,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.warning_chip.setText(f"⚠ {len(warnings)} run warnings · details in Run info")
         self.warning_chip.setToolTip("\n".join(warnings))
         if hasattr(self, "review_shell"):
-            self.review_shell.refresh()
+            self.review_shell.refresh(statuses={id(f): (state, reasons) for f, state, reasons, _row, _error in reports})
         if self.plot_mode == 'distributions':
             self.distribution_workspace.refresh()
 
@@ -1300,11 +1304,18 @@ class MainWindow(QtWidgets.QMainWindow):
         pending = analysis is not None and (analysis.legacy_pending or not analysis.group_consistent())
         self.legacy_bar.setVisible(pending)
         if pending:
-            lines = ["per-ratio selection (legacy) — contract export blocked. Differing rejections by ratio:"]
+            lines = ["FROZEN legacy reduction · values preserved · labelled archive only. Unify selection creates a new version. Differing rejections:"]
             for key, cycles in analysis.group_differences().items():
                 lines.append(f"{key}: {', '.join(map(str, cycles)) or 'none'}")
             self.legacy_notice.setText(" · ".join(lines))
             self.legacy_notice.setToolTip("\n".join(lines))
+
+    def preview_unify_selection(self):
+        if self.analysis is None:
+            return
+        from rawtims_gui.correlations import unify_dialog
+        if unify_dialog(self, self.analysis).exec() == QtWidgets.QDialog.DialogCode.Accepted:
+            self.use_union_of_rejections()
 
     def use_union_of_rejections(self) -> dict | None:
         if self.analysis is None:
@@ -1348,6 +1359,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                        self.current[1] if self.current is not None else None)
         self.export_panel.set_session_state(self.session_state_name(), self.session_name())
         self.export_panel.set_project_statistics(self.workspace.stat_mode, self.workspace.statistics_problem())
+        return reports
 
     def stats_keys(self) -> list[str]:
         keys = self.plotted_keys("ratios")
@@ -1395,17 +1407,22 @@ class MainWindow(QtWidgets.QMainWindow):
     def _sync_controls(self) -> None:
         analysis = self.analysis
         has_run = analysis is not None
-        self.undo_action.setEnabled(has_run and analysis.can_undo)
-        self.redo_action.setEnabled(has_run and analysis.can_redo)
+        editable = has_run and not analysis.frozen
+        self.undo_action.setEnabled(editable and analysis.can_undo)
+        migration_redo = has_run and analysis.can_redo and analysis.redo_history[0].get('op') == 'unify_selection'
+        self.redo_action.setEnabled(has_run and analysis.can_redo and (editable or migration_redo))
         for action in (self.reject_action, self.block_action, self.reset_analysis_action, self.synch_action,
                        self.log_action, self.fit_all_action, *self.mode_actions.values()):
             action.setEnabled(has_run)
+        for action in (self.reject_action, self.block_action, self.reset_analysis_action):
+            action.setEnabled(editable)
+        self.corrections_panel.setEnabled(editable)
         self.function_button.setEnabled(has_run)
         self.synch_action.blockSignals(True)
         locked = has_run and (self.focus_key in analysis.group_keys or
                               (self.plot_mode == "table" and bool(analysis.group_keys)))
         self.synch_action.setChecked(True if locked else analysis.settings.synced if has_run else True)
-        self.synch_action.setEnabled(has_run and not locked)
+        self.synch_action.setEnabled(editable and not locked)
         self.synch_action.setToolTip(SHARED_SELECTION_TOOLTIP if locked else "SYNCH applies to free functions only")
         self.synch_button.setText("SYNCH · locked" if locked else "SYNCH")
         self.why_link.setVisible(bool(locked))
@@ -1537,7 +1554,7 @@ class MainWindow(QtWidgets.QMainWindow):
         key = key or self.focus_key
         if key in analysis.group_keys:
             return analysis.group_keys
-        if not analysis.settings.synced:
+        if analysis.run.element == "Pb" or not analysis.settings.synced:
             return [key] if key else []
         return [k for k in analysis.keys if k not in analysis.group_keys]
 
@@ -1548,7 +1565,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         self.focus_key = key
         include = not bool(analysis.included[rows, analysis.index(key)].any())
-        op = analysis.toggle_cycles(rows, self.edit_keys(key), include)
+        try:
+            op = analysis.toggle_cycles(rows, self.edit_keys(key), include)
+        except ValueError as error:
+            QtWidgets.QMessageBox.information(self, 'Selection protected', str(error))
+            return None
         self.last_row = int(rows[-1])
         self._after_edit()
         count = len(op["cycles"])
@@ -1584,7 +1605,9 @@ class MainWindow(QtWidgets.QMainWindow):
         analysis = self.analysis
         if analysis is None:
             return
-        analysis.toggle_cycles([row], self.edit_keys(self.focus_key), include)
+        if analysis.frozen:
+            return
+        analysis.toggle_cycles([row], self.cycle_table.cycle_model.include_keys or self.edit_keys(self.focus_key), include)
         self.last_row = row
         self._after_edit()
 
@@ -1611,6 +1634,9 @@ class MainWindow(QtWidgets.QMainWindow):
         analysis = self.analysis
         if analysis is None:
             return None
+        if analysis.frozen:
+            self.statusBar().showMessage('Frozen parent: use Unify selection to create an editable version.', 6000)
+            return None
         op = analysis.toggle_block(block)
         self._after_edit()
         self.statusBar().showMessage(f"Block {block} {'included' if op['include'] else 'excluded'}", 5000)
@@ -1618,7 +1644,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def toggle_block_range(self, blocks):
         analysis = self.analysis
-        if analysis is None or not blocks:
+        if analysis is None or analysis.frozen or not blocks:
             return
         include = not bool(analysis.block_included[list(analysis.blocks).index(blocks[0])])
         for block in blocks:
@@ -1652,7 +1678,7 @@ class MainWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(dialog)
         browser = QtWidgets.QTextBrowser()
         browser.setMarkdown(path.read_text(encoding="utf-8") if path.is_file() else
-                            "All contract-mapped ratios of a run share one accepted-cycle mask.\n\n" + SHARED_SELECTION_TOOLTIP)
+                            "Strict group ratios share one accepted-cycle mask.\n\n" + SHARED_SELECTION_TOOLTIP)
         layout.addWidget(browser)
         dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.show()
@@ -2475,6 +2501,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
+        if hasattr(self, "correlation_panel"):
+            self.correlation_panel.fit_height(self.height())
         if self.layout_name != "classic":
             if hasattr(self, "review_shell"):
                 self.review_shell.fit_width()

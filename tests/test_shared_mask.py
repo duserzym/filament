@@ -50,7 +50,7 @@ def test_mapping_adoption_is_one_reversible_entry_and_workspace_follows_undo():
     n = len(a.history)
     w.set_mapping(a, choices)
     assert len(a.history) == n + 1 and a.history[-1]['op'] == 'set_mapping'
-    assert a.group_consistent() and not a.included_for('206/207 F')[3] and a.included_for('206/207 F')[9]
+    assert a.group_consistent() and not a.included_for('206/207 F')[3] and not a.included_for('206/207 F')[9]
     after = a.included.copy()
     a.undo()
     assert w.mapping(a).ratios['206Pb/207Pb'].key == '206/207 D'
@@ -179,7 +179,8 @@ def test_old_session_is_exact_until_explicit_union_and_preserves_comparison_mask
     history = len(a.history)
     a.use_union_of_rejections()
     assert a.group_consistent() and not a.legacy_pending and len(a.history) == history + 1
-    assert all(a.stats(k).n_used == 93 for k in a.group_keys)
+    assert len({a.stats(k).n_used for k in a.group_keys}) == 1
+    assert a.history[-1]['parent'] and a.history[-1]['preview']
     assert fraction_row(state.fractions[0], datetime.now(UTC))
     a.undo()
     np.testing.assert_array_equal(a.included, original)
@@ -202,6 +203,10 @@ def test_comparison_is_independent_arithmetic_and_read_only(tmp_path, legacy, ru
     from rawtims.rules import chauvenet_rejections, k_sigma_rejections
     from rawtims.session import load_session
     a = load_session(old_session(tmp_path)[0])[0].analyses()[0] if legacy else Analysis(read(B998))
+    if legacy:
+        with pytest.raises(ValueError, match='Frozen'):
+            a.toggle_cycles([5], [a.group_keys[0]], False)
+        a.unify_selection()
     a.toggle_cycles([5], [a.group_keys[0]], False)
     a.set_setting('stat_mode', 'geometric')
     before, history = a.included.copy(), a.history
@@ -259,7 +264,7 @@ def test_invariant_is_checked_at_every_export_boundary(monkeypatch):
 
 def test_mixed_rule_keeps_free_synch_setting_independent_of_group_union():
     a = Analysis(read(B998), AnalysisSettings(synced=False))
-    free = ['206/208 D', '206/207 F']
+    free = ['206/208 D', '208/205 D']
     p = a.propose_chauvenet(['206/204 D', *free], synced=False)
     a.apply_rule(p)
     for key in free:

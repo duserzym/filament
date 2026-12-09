@@ -35,6 +35,7 @@ from rawtims import rules as _rules
 from rawtims import stats as _stats
 from rawtims.branding import APP_NAME
 from rawtims.model import Function, Run
+from rawtims.selection import SelectionPolicy, readonly
 from rawtims.oxide import (
     DEFAULT_R18,
     DERIVED_NAMES,
@@ -101,7 +102,7 @@ class ReplayMismatch(ValueError):
     """Raised by :func:`replay` when an operation no longer changes the flags it recorded."""
 
 
-class Analysis:
+class Analysis(SelectionPolicy):
     """A run with derived functions, include flags, settings and an undoable history."""
 
     def __init__(self, run: Run, settings: AnalysisSettings | None = None) -> None:
@@ -114,7 +115,7 @@ class Analysis:
         self._settings = settings or AnalysisSettings()
         self._row_block = np.searchsorted(np.unique(run.block), run.block)
         self.blocks = np.unique(run.block).astype(np.int64)
-        self.block_included = np.ones(self.blocks.size, dtype=bool)
+        self._block_included = np.ones(self.blocks.size, dtype=bool)
         self._ops: list[dict[str, Any]] = []
         self._applied = 0
         self._stat_cache = {}
@@ -122,7 +123,7 @@ class Analysis:
         self._expected_cache = None
         self._precision_cache = {}
         self._derive()
-        self.included = np.ones(self.values.shape, dtype=bool)
+        self._included = np.ones(self.values.shape, dtype=bool)
         # Analysis owns the resolved mapping. The workspace supplies remembered/edited
         # mappings through set_mapping; standalone analyses start with the proposal.
         from rawtims.mapping import propose_mapping
@@ -130,6 +131,7 @@ class Analysis:
         self._replaying = False
         self.legacy_masks: dict[str, np.ndarray] = {}
         self.legacy_pending = False
+        self._init_selection()
 
     # ------------------------------------------------------------------ data
     def _derive(self) -> None:
@@ -176,12 +178,12 @@ class Analysis:
             extra = np.column_stack(columns)
             with np.errstate(invalid="ignore"):
                 extra_invalid = ~np.isfinite(extra) | ~(extra > 0)
-            self.values = np.hstack([run.values, extra])
+            self._values = np.hstack([run.values, extra])
             self.invalid = np.hstack([run.invalid, extra_invalid])
         else:
-            self.values = run.values
+            self._values = run.values
             self.invalid = run.invalid
-        if hasattr(self, "included") and self.included.shape != self.values.shape:
+        if hasattr(self, "included") and self._included.shape != self.values.shape:
             raise RuntimeError("derived columns changed shape; this should not happen")
 
     @property
@@ -214,24 +216,43 @@ class Analysis:
 
     @property
     def effective(self) -> np.ndarray:
-        """Cycle flag AND block flag AND not invalid, ``n_cycles × n_functions``."""
-        effective = self.included & self.block_included[self._row_block][:, None] & ~self.invalid
-        columns = [self.index(k) for k in self.group_keys]
-        if columns and self.group_consistent():
-            effective[:, columns] &= ~self.invalid[:, columns].any(axis=1)[:, None]
-        return effective
+        """Cycle flag AND block flag AND shared strict validity."""
+        group = self.group_keys
+        columns = [self.index(k) for k in group]
+        consistent = self._group_consistent_for(group)
+        flags = self._included.copy()
+        if columns and consistent:
+            flags[:, columns] = self._group_mask[:, None]
+        effective = flags & self._block_included[self._row_block][:, None] & ~self.invalid
+        if columns and consistent:
+            effective[:, columns] &= self._group_validity(columns)[:, None]
+        return readonly(effective)
 
     def included_for(self, key: str) -> np.ndarray:
         column = self.index(key)
-        effective = self.included[:, column] & self.block_included[self._row_block] & ~self.invalid[:, column]
         group = self.group_keys
-        if key in group and self.group_consistent():
-            effective &= ~self.invalid[:, [self.index(k) for k in group]].any(axis=1)
-        return effective
+        strict = key in group
+        consistent = self._group_consistent_for(group) if strict else False
+        flags = self._group_mask if strict and consistent else self._included[:, column]
+        effective = flags & self._block_included[self._row_block] & ~self.invalid[:, column]
+        if strict and consistent:
+            effective &= self._group_validity([self.index(k) for k in group])
+        return readonly(effective)
+
+    def _group_validity(self, columns):
+        valid = ~self.invalid[:, columns].any(axis=1)
+        if self.run.element == "Pb":
+            values = self._values[:, columns]
+            valid &= np.isfinite(values).all(axis=1)
+            if self.settings.stat_mode == "geometric":
+                valid &= (values > 0).all(axis=1)
+        return valid
 
     @property
     def group_keys(self) -> list[str]:
-        """Contract functions plus the actual U oxide inputs and derived outputs."""
+        """Pb policy members, or the existing U oxide input/output group."""
+        if self.run.element == "Pb":
+            return self.pb_strict_keys()
         keys = list(self.mapping.function_keys) if self.mapping is not None else []
         if self.run.element == "U":
             from rawtims.oxide import find_inputs
@@ -243,8 +264,18 @@ class Analysis:
 
     def group_consistent(self) -> bool:
         """Whether the group's user selection flags agree (validity is shared too)."""
-        columns = [self.index(k) for k in self.group_keys]
-        return not columns or bool((self.included[:, columns] == self.included[:, columns[0], None]).all())
+        return self._group_consistent_for(self.group_keys)
+
+    def _group_consistent_for(self, keys):
+        keys = tuple(keys)
+        signature = (getattr(self, 'selection_revision', None), keys)
+        cached = getattr(self, '_consistency_cache', None)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        columns = [self.index(k) for k in keys]
+        result = not columns or bool((self._included[:, columns] == self._included[:, columns[0], None]).all())
+        self._consistency_cache = (signature, result)
+        return result
 
     def expanded_keys(self, keys: Sequence[str]) -> list[str]:
         keys = list(dict.fromkeys(keys))
@@ -261,9 +292,15 @@ class Analysis:
                              self.mapping.collector).to_dict()
 
     def restore_mapping(self, data: dict | None) -> None:
+        self._ensure_editable()
+        self._restore_mapping(data)
+
+    def _restore_mapping(self, data: dict | None) -> None:
         """Bind saved mapping without mask changes; only for exact session restoration."""
         from rawtims.mapping import MethodMapping
         self.mapping = MethodMapping.from_dict(data).apply(self) if data is not None else None
+        if hasattr(self, "selection_revision"):
+            self._seal_selection()
 
     def set_mapping(self, mapping: Any) -> dict[str, Any] | None:
         """Change mapping and adopt the previous group mask in one undoable entry.
@@ -271,6 +308,7 @@ class Analysis:
         Leaving functions retain their flags. A legacy mismatch must first be
         reconciled explicitly, so a mapping change cannot silently resolve it.
         """
+        self._ensure_editable()
         old = self._mapping_data()
         previous = self.mapping
         old_keys = self.group_keys
@@ -281,14 +319,14 @@ class Analysis:
         self.mapping = previous
         if self.legacy_pending or not self.group_consistent():
             raise ValueError("per-ratio selection (legacy): use the union of rejections before changing the mapping")
-        mask = self.included[:, self.index(old_keys[0])].copy() if old_keys else np.ones(self.n_cycles, dtype=bool)
+        mask = self._included[:, self.index(old_keys[0])].copy() if old_keys else np.ones(self.n_cycles, dtype=bool)
         self.mapping = mapping
         changes = []
         for key in self.group_keys:
             col = self.index(key)
-            for row in np.flatnonzero(self.included[:, col] != mask):
-                changes.append([int(row), key, bool(self.included[row, col]), bool(mask[row])])
-            self.included[:, col] = mask
+            for row in np.flatnonzero(self._included[:, col] != mask):
+                changes.append([int(row), key, bool(self._included[row, col]), bool(mask[row])])
+            self._included[:, col] = mask
         return self._push({"op": "set_mapping", "old": old, "new": new, "mask_changes": changes})
 
     def remember_legacy_masks(self) -> None:
@@ -302,21 +340,13 @@ class Analysis:
         if self.group_consistent():
             return {}
         columns = [self.index(k) for k in self.group_keys]
-        masks = self.included[:, columns]
+        masks = self._included[:, columns]
         differing = masks.any(axis=1) & ~masks.all(axis=1)
         return {k: self.run.cycle[differing & ~masks[:, j]].astype(int).tolist()
                 for j, k in enumerate(self.group_keys)}
 
     def use_union_of_rejections(self) -> dict[str, Any]:
-        self.remember_legacy_masks()
-        columns = [self.index(k) for k in self.group_keys]
-        rows = np.flatnonzero(~self.included[:, columns].all(axis=1)) if columns else []
-        pending_before = self.legacy_pending
-        self.toggle_cycles(rows, self.group_keys, False)
-        self._ops[-1]["legacy_resolution"] = True
-        self._ops[-1]["legacy_pending_before"] = pending_before
-        self.legacy_pending = False
-        return copy.deepcopy(self._ops[-1])
+        return self.unify_selection()
 
     # ----------------------------------------------------------- statistics
     def _cached_stat(self, key, kind, calculate):
@@ -345,11 +375,16 @@ class Analysis:
         function = self.function(key)
         return self._cached_stat(key, ("weighted", convention), lambda: _stats.block_weighted_mean(
             self.column(key), self.included_for(key), self.run.block,
-            is_ratio=function.is_ratio, ratio_mode=self._settings.stat_mode, convention=convention,  # type: ignore[arg-type]
+            is_ratio=function.is_ratio, ratio_mode=self._settings.stat_mode, convention=convention,
+            _per_block=self.block_stats(key),  # type: ignore[arg-type]
         ))
 
     def correlation(self, key_a: str, key_b: str) -> _stats.Correlation:
         """Pearson r over the cycles included for both functions, on the scale the statistics use."""
+        if key_a in self.ratio_keys and key_b in self.ratio_keys:
+            matrix = self.correlation_matrix()
+            i, j = matrix['keys'].index(key_a), matrix['keys'].index(key_b)
+            return _stats.Correlation(float(matrix['rho'][i, j]), int(matrix['overlap'][i, j]))
         mode = self._settings.stat_mode
         fa, fb = self.function(key_a), self.function(key_b)
         return _stats.correlation(
@@ -380,12 +415,13 @@ class Analysis:
 
         from rawtims.expected_sigma import array_hash, canonical_json
         return {"data_hash": array_hash(self.values), "mask_hash": array_hash(self.effective),
-                "cycle_mask_hash": array_hash(self.included), "block_mask_hash": array_hash(self.block_included),
+                "cycle_mask_hash": array_hash(self._included), "block_mask_hash": array_hash(self._block_included),
                 "settings_hash": hashlib.sha256(canonical_json(self.settings.to_dict()).encode()).hexdigest(),
                 "selection_hash": hashlib.sha256(canonical_json(self._mapping_data()).encode()).hexdigest(),
                 "model_id": self.expected_sigma().model_id, "input_hash": self.expected_sigma().input_hash}
 
     def _proposal(self, rule: str, keys: Sequence[str] | None, mapping: Any, scope: str, synced: bool | None, params: dict[str, Any], *, per_ratio=False) -> _rules.RuleProposal:
+        self._ensure_editable()
         mapped = set(self.mapping.function_keys) if self.mapping is not None else set()
         if mapping is not None:
             mapped.update(mapping.function_keys)
@@ -481,15 +517,13 @@ class Analysis:
         return rows
 
     def _set_cells(self, cells: list[tuple[int, int]], value: bool) -> list[list[Any]]:
-        changed = [(row, col) for row, col in cells if self.included[row, col] != value]
-        for row, col in changed:
-            self.included[row, col] = value
-        return [[row, self.functions[col].key] for row, col in changed]
+        return self._apply_selection(cells, value, provenance="engine", record=False)
 
     def _push(self, op: dict[str, Any]) -> dict[str, Any]:
         del self._ops[self._applied :]
         self._ops.append(op)
         self._applied += 1
+        self._seal_selection()
         return copy.deepcopy(op)
 
     def toggle_cycles(self, cycles: Iterable[int], keys: Sequence[str] | None = None, include: bool | None = None) -> dict[str, Any]:
@@ -498,28 +532,31 @@ class Analysis:
         With ``include=None`` it toggles: if every addressed flag is on, all are
         turned off; otherwise all are turned on. Returns the recorded operation.
         """
+        self._ensure_editable()
         rows = self._rows(cycles)
         keys = None if keys is None else self.expanded_keys(keys)
         columns = list(range(len(self.functions))) if keys is None else [self.index(key) for key in keys]
         cells = [(row, col) for row in rows for col in columns]
         if include is None:
-            include = not all(self.included[row, col] for row, col in cells) if cells else False
+            include = not all(self._included[row, col] for row, col in cells) if cells else False
         changed = self._set_cells(cells, bool(include))
         return self._push({"op": "toggle_cycles", "cycles": rows, "keys": None if keys is None else list(keys), "include": bool(include), "changed": changed})
 
     def toggle_block(self, block: int, include: bool | None = None) -> dict[str, Any]:
         """Include or exclude a whole block (by block number). ``include=None`` flips it."""
+        self._ensure_editable()
         position = np.flatnonzero(self.blocks == int(block))
         if position.size == 0:
             raise KeyError(f"no block {block} in this run")
         position = int(position[0])
-        old = bool(self.block_included[position])
+        old = bool(self._block_included[position])
         new = (not old) if include is None else bool(include)
-        self.block_included[position] = new
+        self._block_included[position] = new
         return self._push({"op": "toggle_block", "block": int(block), "include": new, "changed": old != new})
 
     def apply_rule(self, proposal: _rules.RuleProposal) -> dict[str, Any]:
         """Apply a preview's group union and the free-function SYNCH targets."""
+        self._ensure_editable()
         if proposal.rule in _rules.EXPECTED_RULES and not self._replaying:
             import hashlib
 
@@ -539,6 +576,15 @@ class Analysis:
             self.index(key)
         targets = self.rule_targets(proposal)
         cells = [(row, self.index(key)) for key, rows in targets.items() for row in self._rows(rows)]
+        if not self._replaying:
+            after = self.effective.copy()
+            for row, col in cells:
+                after[row, col] = False
+            minimum = int(proposal.params.get("min_n", 3))
+            for key in targets:
+                col = self.index(key)
+                if self.effective[:, col].sum() >= minimum and after[:, col].sum() < minimum:
+                    raise ValueError(f"Selection would leave {key} below minimum n={minimum}")
         changed = self._set_cells(cells, False)
         op = {"op": "apply_rule", "description": proposal.describe(), **proposal.to_dict(), "targets": {k: list(v) for k, v in targets.items()}, "changed": changed}
         return self._push(op)
@@ -549,8 +595,8 @@ class Analysis:
                 return proposal.targets
             # Pre-shared-mask sessions retain the historical SYNCH semantics.
             return ({k: proposal.cycles for k in self.keys} if proposal.synced else dict(proposal.rejected))
-        if proposal.evaluation == "legacy_per_ratio" and proposal.rule in ("legacy_two_sigma", "legacy_chauvenet"):
-            return dict(proposal.rejected)
+        if proposal.evaluation == "legacy_per_ratio" and set(proposal.keys).intersection(self.group_keys):
+            raise ValueError("Strict group selection cannot be split. Any flagged cycle is removed from the whole strict group.")
         group = set(self.group_keys)
         targets = {}
         if group.intersection(proposal.keys):
@@ -558,7 +604,7 @@ class Analysis:
             targets.update({k: union for k in self.group_keys})
         free = {k: v for k, v in proposal.rejected.items() if k not in group}
         free_synced = proposal.synced if proposal.free_synced is None else proposal.free_synced
-        if free and free_synced:
+        if free and free_synced and self.run.element != "Pb":
             union = tuple(sorted({r for rows in free.values() for r in rows}))
             targets.update({k: union for k in self.keys if k not in group})
         else:
@@ -567,6 +613,7 @@ class Analysis:
 
     def set_setting(self, name: str, value: Any) -> dict[str, Any]:
         """Change one setting (undoable). Changing ``r18`` or ``oxide_formula`` recomputes the derived columns."""
+        self._ensure_editable()
         if name not in SETTING_NAMES:
             raise KeyError(f"unknown setting {name!r}")
         if name in ("chauvenet_min_n", "k_sigma_max_iterations") and isinstance(value, float) and value.is_integer():
@@ -583,6 +630,7 @@ class Analysis:
 
     def set_reduction_parameters(self, params, *, prepared_run=None, diff=None, noise_inputs=None):
         """Re-reduce with explicit inputs, preserving masks; one undoable operation."""
+        self._ensure_editable()
         old = self.run.reduction_parameters.to_dict()
         old_inputs = self.run.provenance.get("raw_inputs", {})
         old_noise = self.run.provenance.get("expected_sigma_inputs", {})
@@ -608,7 +656,7 @@ class Analysis:
         mapping = self._mapping_data()
         self.run = run
         self._derive()
-        self.restore_mapping(mapping)
+        self._restore_mapping(mapping)
 
     def _verify_reduction_sources(self, record):
         import hashlib
@@ -627,11 +675,12 @@ class Analysis:
 
     def reset(self) -> dict[str, Any]:
         """Include every cycle and block again (settings are kept). Undoable."""
-        rows, cols = np.nonzero(~self.included)
+        self._ensure_editable()
+        rows, cols = np.nonzero(~self._included)
         changed = [[int(r), self.functions[int(c)].key] for r, c in zip(rows, cols)]
-        self.included[:] = True
-        blocks = [int(b) for b in self.blocks[~self.block_included]]
-        self.block_included[:] = True
+        self._included[:] = True
+        blocks = [int(b) for b in self.blocks[~self._block_included]]
+        self._block_included[:] = True
         return self._push({"op": "reset", "changed": changed, "blocks_changed": blocks})
 
     # ----------------------------------------------------------- undo / redo
@@ -651,6 +700,14 @@ class Analysis:
         if not self.can_undo:
             return None
         op = self._ops[self._applied - 1]
+        if op["op"] == "unify_selection":
+            self._included = np.array(op["before_masks"], dtype=bool)
+            self.reduction_version = op["parent"]
+            self.parent_reduction = op.get("parent_parent")
+            self._applied -= 1
+            self._seal_selection()
+            return copy.deepcopy(op)
+        self._ensure_editable()
         if op["op"] == "set_reduction_parameters":
             self._verify_reduction_sources(op)
             from rawtims.reduction_params import ReductionParameters
@@ -659,30 +716,31 @@ class Analysis:
                                              prepared_run=cached[0] if cached else None, noise_inputs=op.get("old_noise_inputs"))
         self._applied -= 1
         kind = op["op"]
-        if kind == "toggle_cycles":
+        if kind in ("toggle_cycles", "selection"):
             for row, col in self._cells(op["changed"]):
-                self.included[row, col] = not op["include"]
+                self._included[row, col] = not op["include"]
         elif kind == "apply_rule":
             for row, col in self._cells(op["changed"]):
-                self.included[row, col] = True
+                self._included[row, col] = True
         elif kind == "toggle_block":
             if op["changed"]:
-                self.block_included[int(np.flatnonzero(self.blocks == op["block"])[0])] = not op["include"]
+                self._block_included[int(np.flatnonzero(self.blocks == op["block"])[0])] = not op["include"]
         elif kind == "set_mapping":
-            self.restore_mapping(op["old"])
+            self._restore_mapping(op["old"])
             for row, key, before, _after in op["mask_changes"]:
-                self.included[row, self.index(key)] = before
+                self._included[row, self.index(key)] = before
         elif kind == "set_setting":
             self._apply_setting(op["name"], op["old"])
         elif kind == "set_reduction_parameters":
             pass  # Applied before advancing history, so source failures are atomic.
         elif kind == "reset":
             for row, col in self._cells(op["changed"]):
-                self.included[row, col] = False
+                self._included[row, col] = False
             for block in op["blocks_changed"]:
-                self.block_included[int(np.flatnonzero(self.blocks == block)[0])] = False
+                self._block_included[int(np.flatnonzero(self.blocks == block)[0])] = False
         if op.get("legacy_resolution"):
             self.legacy_pending = op.get("legacy_pending_before", True)
+        self._seal_selection()
         return copy.deepcopy(op)
 
     def redo(self) -> dict[str, Any] | None:
@@ -690,6 +748,14 @@ class Analysis:
         if not self.can_redo:
             return None
         op = self._ops[self._applied]
+        if op["op"] == "unify_selection":
+            self._included = np.array(op["after_masks"], dtype=bool)
+            self.reduction_version = op["version"]
+            self.parent_reduction = op["parent"]
+            self._applied += 1
+            self._seal_selection()
+            return copy.deepcopy(op)
+        self._ensure_editable()
         if op["op"] == "set_reduction_parameters":
             self._verify_reduction_sources(op)
             from rawtims.reduction_params import ReductionParameters
@@ -697,26 +763,27 @@ class Analysis:
             self._apply_reduction_parameters(ReductionParameters.from_dict(op["new"]),
                                              prepared_run=cached[1] if cached else None, noise_inputs=op.get("noise_inputs"))
         kind = op["op"]
-        if kind in ("toggle_cycles", "apply_rule"):
-            value = op["include"] if kind == "toggle_cycles" else False
+        if kind in ("toggle_cycles", "selection", "apply_rule"):
+            value = op["include"] if kind in ("toggle_cycles", "selection") else False
             for row, col in self._cells(op["changed"]):
-                self.included[row, col] = value
+                self._included[row, col] = value
         elif kind == "toggle_block":
-            self.block_included[int(np.flatnonzero(self.blocks == op["block"])[0])] = op["include"]
+            self._block_included[int(np.flatnonzero(self.blocks == op["block"])[0])] = op["include"]
         elif kind == "set_mapping":
-            self.restore_mapping(op["new"])
+            self._restore_mapping(op["new"])
             for row, key, _before, after in op["mask_changes"]:
-                self.included[row, self.index(key)] = after
+                self._included[row, self.index(key)] = after
         elif kind == "set_setting":
             self._apply_setting(op["name"], op["new"])
         elif kind == "set_reduction_parameters":
             pass  # Applied before advancing history, so source failures are atomic.
         elif kind == "reset":
-            self.included[:] = True
-            self.block_included[:] = True
+            self._included[:] = True
+            self._block_included[:] = True
         self._applied += 1
         if op.get("legacy_resolution"):
             self.legacy_pending = False
+        self._seal_selection()
         return copy.deepcopy(op)
 
     @property
@@ -744,13 +811,13 @@ class Analysis:
     def rejected_summary(self) -> dict[str, Any]:
         """Counts for provenance: excluded cycle flags per function and excluded blocks."""
         return {
-            "excluded_flags": {key: int((~self.included[:, i]).sum()) for i, key in enumerate(self.keys) if not self.included[:, i].all()},
-            "excluded_blocks": [int(b) for b in self.blocks[~self.block_included]],
+            "excluded_flags": {key: int((~self._included[:, i]).sum()) for i, key in enumerate(self.keys) if not self._included[:, i].all()},
+            "excluded_blocks": [int(b) for b in self.blocks[~self._block_included]],
             "invalid": {key: int(self.invalid[:, i].sum()) for i, key in enumerate(self.keys) if self.invalid[:, i].any()},
         }
 
 
-def replay(run: Run, history: Sequence[dict[str, Any]], settings: AnalysisSettings | None = None, *, strict: bool = True) -> Analysis:
+def replay(run: Run, history: Sequence[dict[str, Any]], settings: AnalysisSettings | None = None, *, strict: bool = True, spike_type=None) -> Analysis:
     """Rebuild an analysis from a run and a recorded history.
 
     Each operation is re-executed from what was asked (cycles and include
@@ -760,17 +827,22 @@ def replay(run: Run, history: Sequence[dict[str, Any]], settings: AnalysisSettin
     flags it recorded; otherwise :class:`ReplayMismatch` is raised.
     """
     analysis = Analysis(run, settings)
+    analysis.set_spike_type(spike_type)
     analysis._replaying = True
     for position, op in enumerate(history):
         kind = op.get("op")
-        if kind == "toggle_cycles":
+        if kind == "selection":
+            result = analysis.apply_selection([(r, analysis.index(k)) for r,k in op['cells']], op['include'], provenance=op['provenance'])
+        elif kind == "unify_selection":
+            result = analysis.unify_selection(version=op["version"], parent=op["parent"])
+        elif kind == "toggle_cycles":
             result = analysis.toggle_cycles(op["cycles"], op["keys"], op["include"])
         elif kind == "toggle_block":
             result = analysis.toggle_block(op["block"], op["include"])
         elif kind == "apply_rule":
             result = analysis.apply_rule(_rules.RuleProposal.from_dict(op))
         elif kind == "set_mapping":
-            analysis.restore_mapping(op["old"])
+            analysis._restore_mapping(op["old"])
             from rawtims.mapping import MethodMapping
             result = analysis.set_mapping(MethodMapping.from_dict(op["new"]).apply(analysis))
         elif kind == "set_setting":
@@ -797,6 +869,7 @@ def replay(run: Run, history: Sequence[dict[str, Any]], settings: AnalysisSettin
         if op.get("legacy_resolution"):
             analysis.legacy_pending = False
     analysis._replaying = False
+    analysis._seal_selection()
     return analysis
 
 

@@ -231,8 +231,8 @@ def test_rule_proposals_default_to_mapped_functions_when_a_mapping_is_given():
     analysis = Analysis(read(B998))
     mapping = propose_mapping(analysis)
     proposal = analysis.propose_chauvenet(mapping=mapping)
-    assert list(proposal.keys) == list(PB_D.values())
-    assert list(analysis.propose_k_sigma(mapping=mapping).keys) == list(PB_D.values())
+    assert list(proposal.keys) == analysis.group_keys
+    assert list(analysis.propose_k_sigma(mapping=mapping).keys) == analysis.group_keys
     assert list(analysis.propose_chauvenet().keys) == analysis.group_keys  # the analysis owns the proposed mapping
     assert len(analysis.ratio_keys) > len(PB_D)
     assert list(analysis.propose_chauvenet(["206/204 D"], mapping=mapping).keys) == ["206/204 D"]  # explicit keys win
@@ -243,9 +243,9 @@ def test_shorthand_functions_are_ratios_for_mapped_k_sigma():
     mapping = propose_mapping(analysis)
     with_mapping = analysis.propose_k_sigma(mapping=mapping)
     as_ratio = analysis.propose_k_sigma(list(mapping.function_keys), log_ratios=True)
-    assert set(with_mapping.keys) == set(mapping.function_keys)
+    assert set(with_mapping.keys) == set(analysis.group_keys)
     # Owned mappings also identify shorthand functions as ratios for ln r clipping.
-    assert with_mapping.params["log_ratios"] and as_ratio.keys == with_mapping.keys
+    assert with_mapping.params["log_ratios"] and set(as_ratio.keys) == set(mapping.function_keys)
 
 
 def test_function_objects_are_not_mutated_by_mapping():

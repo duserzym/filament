@@ -327,14 +327,16 @@ def test_attached_tripoli_strict_replay_headless(connection, tmp_path):
         ['ArrayList+_items', 'ArrayList+_size', '_r18O_16O', '_ChauvenetsThreshold', '_SourceFileInfo'],
         [2, 0, 0, 0, 2], b'\x08\x05\x06', array + i(len(objects)) + s('0.00206') + struct.pack('<d', 0.5) + source)
     (folder / 'SYNTHETIC_z1_Pb.trip').write_bytes(stream(root))
-    result = attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True)
+    with pytest.raises(ValueError, match='Legacy per-ratio masks'):
+        attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True)
+    result = attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True, allow_legacy=True)
     assert len(result['revisions']) == 1
     revision = result['revisions'][0]
-    assert any('strict Tripoli replay' in w for w in revision['warnings'])
+    assert any('FROZEN ARCHIVE' in w for w in revision['warnings'])
     session = json.loads(server.blobs[revision['session_blob_id']]['bytes'])
     assert session['runs'][0]['history']
     assert len(revision['evidence']) == 2
-    repeated = attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True)
+    repeated = attach_and_publish(client, [folder], lab_id=LAB, author_id=AUTHOR, confirm_unique=True, allow_legacy=True)
     assert repeated['revisions'][0]['unchanged'] and repeated['revisions'][0]['id'] == revision['id']
     assert len(server.ratios) == 1
 

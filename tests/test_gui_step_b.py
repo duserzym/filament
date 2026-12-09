@@ -75,7 +75,7 @@ def test_preview_does_not_change_the_mask_and_apply_is_the_proposal(window):
     before = analysis.effective.copy()
     proposal = window.preview_rule()
     assert proposal is not None and proposal.rule == "chauvenet" and proposal.synced
-    assert list(proposal.keys) == B998_MAPPED  # default: the contract-mapped functions
+    assert list(proposal.keys) == window.analysis.group_keys  # default: the contract-mapped functions
     assert proposal.cycles  # B998 has outliers Chauvenet flags
     assert np.array_equal(analysis.effective, before) and analysis.history == []
     # Shown on the plots, in the table and in the panel, without touching the mask.
@@ -83,7 +83,7 @@ def test_preview_does_not_change_the_mask_and_apply_is_the_proposal(window):
     assert plot.preview_rows == frozenset(proposal.cycles)
     assert window.cycle_table.cycle_model.preview["206/204 D"] == frozenset(proposal.cycles)
     assert window.rules_panel.apply_button.isEnabled()
-    assert window.rules_panel.result_list.count() == len(B998_MAPPED)
+    assert window.rules_panel.result_list.count() == len(window.analysis.group_keys)
     assert f"Would reject {len(proposal.cycles)} cycle" in window.rules_panel.result_label.text()
 
     op = window.apply_preview()

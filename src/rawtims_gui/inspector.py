@@ -161,14 +161,17 @@ class StatsPanel(QtWidgets.QWidget):
             set_table_item(self.table, index, 1, _item(format_number(stats.mean), align_right=True, tooltip=repr(stats.mean)))
             set_table_item(self.table, index, 2, _item(format_number(stats.se_pct, 3), align_right=True))
             set_table_item(self.table, index, 3, _item(f"{stats.n_used}/{stats.n_total}", align_right=True))
-        current = self.block_function.currentData()
-        self.block_function.blockSignals(True)
-        self.block_function.clear()
-        for row in self.rows:
-            self.block_function.addItem(row.label, row.key)
-        if current is not None and self.block_function.findData(current) >= 0:
-            self.block_function.setCurrentIndex(self.block_function.findData(current))
-        self.block_function.blockSignals(False)
+        inventory = [(row.label, row.key) for row in self.rows]
+        if inventory != getattr(self, '_block_inventory', None):
+            current = self.block_function.currentData()
+            self.block_function.blockSignals(True)
+            self.block_function.clear()
+            for label, key in inventory:
+                self.block_function.addItem(label, key)
+            if current is not None and self.block_function.findData(current) >= 0:
+                self.block_function.setCurrentIndex(self.block_function.findData(current))
+            self.block_function.blockSignals(False)
+            self._block_inventory = inventory
         self._fill_blocks()
 
     def _fill_blocks(self, *_args) -> None:
@@ -206,16 +209,20 @@ class StatsPanel(QtWidgets.QWidget):
                                 f"% SE (1σ) {format_number(stats.se_pct)}")
         theme = active_theme()
         self.block_table.setRowCount(len(analysis.blocks))
+        if not hasattr(self, '_block_cell_rows'):
+            self._block_cell_rows = {}
         for index, (block, included) in enumerate(zip(analysis.blocks, analysis.block_included)):
             stats = per_block.get(int(block))
             label = str(int(block)) if included else f"{int(block)} (excluded)"
-            cells = [
-                _item(label),
-                _item(format_number(stats.mean) if stats else "–", align_right=True),
-                _item(format_number(stats.se, 3) if stats else "–", align_right=True),
-                _item(format_number(stats.se_pct, 3) if stats else "–", align_right=True),
-                _item(f"{stats.n_used}/{stats.n_total}" if stats else "–", align_right=True),
-            ]
+            texts = (label, format_number(stats.mean) if stats else "–",
+                     format_number(stats.se, 3) if stats else "–",
+                     format_number(stats.se_pct, 3) if stats else "–",
+                     f"{stats.n_used}/{stats.n_total}" if stats else "–")
+            signature = (texts, bool(included), theme.name)
+            if self._block_cell_rows.get(index) == signature and self.block_table.item(index, 0) is not None:
+                continue
+            self._block_cell_rows[index] = signature
+            cells = [_item(text, align_right=column>0) for column, text in enumerate(texts)]
             for column, cell in enumerate(cells):
                 if not included:
                     cell.setForeground(QtGui.QBrush(QtGui.QColor(theme.danger)))

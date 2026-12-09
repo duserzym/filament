@@ -236,7 +236,10 @@ def _run_record(analysis: Analysis, session_dir: Path | None) -> dict[str, Any]:
         "history": analysis.history,
         "redo_history": analysis.redo_history,
         "mask_sha256": mask_sha256(analysis),
-        "legacy_pending": analysis.legacy_pending,
+        "legacy_pending": analysis.frozen,
+        "selection_spike_type": analysis._spike_type,
+        "reduction_version": analysis.reduction_version,
+        "parent_reduction": analysis.parent_reduction,
         "legacy_masks": {k: np.flatnonzero(~v).astype(int).tolist() for k, v in analysis.legacy_masks.items()},
     }
 
@@ -490,9 +493,14 @@ def _restore_run(record: Mapping[str, Any], session_dir: Path, where: str) -> tu
         start = AnalysisSettings(**{k: v for k, v in dict(record.get("initial_settings") or {}).items() if k in SETTING_NAMES})
         history = list(record.get("history") or [])
         redo_history = list(record.get("redo_history") or [])
-        analysis = replay(run, history + redo_history, start, strict=True)
+        analysis = replay(run, history + redo_history, start, strict=True, spike_type=record.get('selection_spike_type'))
+        analysis._replaying = True
         for _ in redo_history:
             analysis.undo()
+        analysis._replaying = False
+        analysis._seal_selection()
+        analysis.reduction_version = record.get('reduction_version', analysis.reduction_version)
+        analysis.parent_reduction = record.get('parent_reduction')
         if "reduction_parameters" in record and analysis.run.reduction_parameters.to_dict() != record["reduction_parameters"]:
             raise ReplayMismatch("reduction parameters after history differ from saved ones")
         saved_settings = record.get("settings")
@@ -503,7 +511,7 @@ def _restore_run(record: Mapping[str, Any], session_dir: Path, where: str) -> tu
     except (ReplayMismatch, KeyError, IndexError, TypeError, ValueError, AttributeError) as error:
         return problem("replay", f"the edit history of {name} does not replay exactly ({error})", chosen)
     try:
-        analysis.legacy_pending = bool(record.get("legacy_pending", False))
+        analysis.legacy_pending = analysis.frozen
         for key, rejected in record.get("legacy_masks", {}).items():
             analysis.index(key)
             mask = np.ones(analysis.n_cycles, dtype=bool)
@@ -624,7 +632,7 @@ def load_session(path: str | os.PathLike[str]) -> tuple[SessionState, list[Sessi
                     state.mapping_edits[run_id] = MethodMapping.from_dict(saved["edit"])
                 if saved.get("resolved") is not None:
                     state.saved_mappings[run_id] = MethodMapping.from_dict(saved["resolved"])
-                    analysis.restore_mapping(saved["resolved"])
+                    analysis._restore_mapping(saved["resolved"])
                     setattr(fraction, "pb_mapping" if element == "Pb" else "u_mapping", analysis.mapping)
             except (MappingError, KeyError, TypeError) as error:
                 problems.append(SessionProblem("mapping", f"{fid} {element}: the saved mapping cannot be read ({error}); "

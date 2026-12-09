@@ -521,6 +521,8 @@ def ratio_usable(analysis: Any, mapped: MappedRatio) -> np.ndarray:
 
 def ratio_correlation(analysis: Any, a: MappedRatio, b: MappedRatio) -> _stats.Correlation:
     """Pearson r of two contract ratios over the cycles included and usable for both (see :func:`rawtims.stats.correlation`)."""
+    if not a.inverted and not b.inverted and a.key in analysis.ratio_keys and b.key in analysis.ratio_keys:
+        return analysis.correlation(a.key, b.key)
     mode = analysis.settings.stat_mode
     va, ia = mapped_values(analysis, a)
     vb, ib = mapped_values(analysis, b)

@@ -104,7 +104,7 @@ def _preview_runs(overview, rows):
 
 
 def attach_and_publish(client, folders, *, lab_id, author_id, confirm_unique=False, matches=None,
-                       selections=None, trip_selections=None, dry_run=False, make_current=False, allow_legacy=True):
+                       selections=None, trip_selections=None, dry_run=False, make_current=False, allow_legacy=False):
     """Notebook/headless path; mappings key local run names, choices key fraction UUID/Pb|U.
 
     No UI imports. Ambiguous matches stay unlinked; reruns require an explicit
@@ -193,6 +193,7 @@ def main(argv=None):
     parser.add_argument('--selection', type=Path, help='JSON {fraction_uuid: {Pb|U: workbook file UUID or exact name}} for reruns')
     parser.add_argument('--trip-selection', type=Path, help='JSON {fraction_uuid: {Pb|U: trip file UUID/name or null}} for multiple projects')
     parser.add_argument('--make-current', action='store_true')
+    parser.add_argument('--archive-per-ratio', action='store_true', help='Publish a labelled frozen archive, never a certified reduction')
     parser.add_argument('--require-shared-masks', action='store_true', help='Refuse retained legacy per-ratio masks instead of publishing strict replay')
     parser.add_argument('--flush-outbox', action='store_true')
     args = parser.parse_args(argv)
@@ -211,7 +212,7 @@ def main(argv=None):
                 matches=json.loads(args.matches.read_text()) if args.matches else None,
                 selections=json.loads(args.selection.read_text()) if args.selection else None,
                 trip_selections=json.loads(args.trip_selection.read_text()) if args.trip_selection else None,
-                dry_run=args.dry_run, make_current=args.make_current, allow_legacy=not args.require_shared_masks)
+                dry_run=args.dry_run, make_current=args.make_current, allow_legacy=args.archive_per_ratio and not args.require_shared_masks)
         print(canonical_json(result))
         if not args.dry_run and result.get('undecided'):
             for item in result['undecided']:
