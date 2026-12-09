@@ -30,7 +30,7 @@ jobs:
       - name: Strict manual build
         run: |
           NO_MKDOCS_2_WARNING=1 python -m mkdocs build --strict
-          python scripts/docs_site_check.py
+          PYTHONPATH=src python scripts/docs_site_check.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
