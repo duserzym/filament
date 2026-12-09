@@ -41,7 +41,7 @@ def _dispose(window: gui.MainWindow) -> None:
 
 
 @pytest.mark.parametrize("size", [16, 20, 24, 64, 96, 128])
-@pytest.mark.parametrize("dpr", [1.0, 2.0])
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 2.0])
 def test_brand_pixmap_non_null_and_sharp_at_dpr(qt_app, size: int, dpr: float):
     pixmap = brand_pixmap(size, dpr)
     assert not pixmap.isNull()
@@ -86,6 +86,36 @@ def test_brand_mark_widget_sizing_and_resize(qt_app):
     assert mark.icon_size == 64
     assert mark.size() == QtCore.QSize(64, 64)
     assert not mark.pixmap().isNull()
+
+
+@pytest.mark.parametrize("event_name", ["DevicePixelRatioChange", "ScreenChangeInternal"])
+def test_brand_mark_refreshes_when_display_density_changes(qt_app, monkeypatch, event_name):
+    event_type = getattr(QtCore.QEvent.Type, event_name, None)
+    if event_type is None:
+        pytest.skip(f"Qt does not provide {event_name}")
+    monkeypatch.setattr(BrandMark, "_current_dpr", lambda self: 1.0)
+    mark = BrandMark(20)
+    rendered = []
+    set_pixmap = mark.setPixmap
+
+    def capture_pixmap(pixmap):
+        rendered.append(pixmap)
+        set_pixmap(pixmap)
+
+    # QLabel.pixmap() reselects a raster for the actual offscreen display's DPR.
+    monkeypatch.setattr(mark, "setPixmap", capture_pixmap)
+    try:
+        for dpr in (2.0, 1.5, 1.0):
+            monkeypatch.setattr(BrandMark, "_current_dpr", lambda self, dpr=dpr: dpr)
+            count = len(rendered)
+            QtWidgets.QApplication.sendEvent(mark, QtCore.QEvent(event_type))
+            assert len(rendered) == count + 1
+            assert rendered[-1].devicePixelRatio() == pytest.approx(dpr)
+            assert rendered[-1].width() == round(20 * dpr)
+            assert rendered[-1].deviceIndependentSize() == QtCore.QSizeF(20, 20)
+    finally:
+        mark.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize("layout", ["wall", "classic"])
@@ -160,6 +190,21 @@ def test_about_action_and_dialog(qt_settings_folder, monkeypatch, tmp_path):
         action.trigger()
         QtWidgets.QApplication.processEvents()
         assert window.about_dialog is dialog
+
+        dialog.close()
+        action.trigger()
+        QtWidgets.QApplication.processEvents()
+        assert window.about_dialog is dialog
+        assert dialog.isVisible()
+        assert len(window.findChildren(AboutDialog)) == 1
+
+        dialog.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        action.trigger()
+        QtWidgets.QApplication.processEvents()
+        assert window.about_dialog is not dialog
+        assert window.about_dialog.isVisible()
+        assert len(window.findChildren(AboutDialog)) == 1
     finally:
         _dispose(window)
 

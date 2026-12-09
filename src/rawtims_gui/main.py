@@ -591,7 +591,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rail_brand_mark = BrandMark(RAIL_BRAND_ICON_SIZE)
         brand_row = QtWidgets.QHBoxLayout()
         brand_row.setContentsMargins(0, 0, 0, 0)
-        brand_row.setSpacing(7)
+        brand_row.setSpacing(4 if self.layout_name == "classic" else 7)
         brand_row.addWidget(self.rail_brand_mark, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
         brand_row.addWidget(brand, 1, QtCore.Qt.AlignmentFlag.AlignVCenter)
         if self.layout_name == "classic":

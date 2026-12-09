@@ -89,11 +89,12 @@ class BrandMark(QtWidgets.QLabel):
         super().showEvent(event)
         self._refresh_pixmap()
 
-    def changeEvent(self, event: QtCore.QEvent) -> None:
-        super().changeEvent(event)
+    def event(self, event: QtCore.QEvent) -> bool:
+        handled = super().event(event)
         dpr_change = getattr(QtCore.QEvent.Type, "DevicePixelRatioChange", None)
         if event.type() in {dpr_change, QtCore.QEvent.Type.ScreenChangeInternal}:
             self._refresh_pixmap()
+        return handled
 
 
 def configure_rail_strip(
