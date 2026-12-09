@@ -91,15 +91,17 @@ def test_rules_table_and_one_ratio_preview_match_engine_without_applying(window)
 
 
 def test_why_link_opens_plain_language_document_nonmodally(window):
-    window.open_paths([B998], synchronous=True)
+    from synthetic_distributions import install
+    install(window)
     window.why_link.linkActivated.emit('shared')
     dialogs = window.findChildren(QtWidgets.QDialog)
     assert len(dialogs) == 1 and not dialogs[0].isModal()
     text = dialogs[0].findChild(QtWidgets.QTextBrowser).toPlainText()
-    assert 'Within each Pb run, 206/204' in text
-    assert '208/205' in text and 'independent' in text
-    assert 'Unify selection' in text and 'FROZEN' in text
-    assert 'overlap n' in text and 'Expected 4σ' in text
+    from rawtims_gui.help_texts import help_markdown
+    expected = QtWidgets.QTextBrowser()
+    expected.setMarkdown(help_markdown('shared-selection'))
+    assert text == expected.toPlainText()
+    assert dialogs[0].windowTitle() == "Why can't I pick cycles separately?"
     dialogs[0].close()
 
 

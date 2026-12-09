@@ -66,6 +66,7 @@ nav:
       - Faraday–Daly gain: gain.md
       - Cycle ratios: cycle-ratios.md
       - Outlier rejection: outliers.md
+      - Shared cycle selection: shared-selection.md
       - Means and errors: means-errors.md
       - U oxide correction: u-oxide.md
       - Mass fractionation: fractionation.md

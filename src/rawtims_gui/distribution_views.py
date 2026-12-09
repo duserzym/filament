@@ -19,6 +19,7 @@ from rawtims.stats import describe as empirical_stats
 from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.plots import CyclePlot, format_number, style_plot_axes
 from rawtims_gui.rules_panel import describe_op
+from rawtims_gui.selection_help import help_button
 from rawtims_gui.studio.theme import active_theme, theme_color
 from rawtims_gui.studio.widgets import set_style
 
@@ -893,6 +894,8 @@ class DistributionsWorkspace(QtWidgets.QWidget):
         title_row.addWidget(title)
         title_row.addStretch(1)
         title_row.addWidget(self.mode_chip)
+        self.selection_help_button = help_button(self.panel)
+        title_row.addWidget(self.selection_help_button)
         panel.addLayout(title_row)
 
         # Labelled controls: Rule, Cut, Scope

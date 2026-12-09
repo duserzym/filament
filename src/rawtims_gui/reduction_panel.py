@@ -334,6 +334,9 @@ class ReductionController(QtCore.QObject):
                 diff = reduction_diff(a, run, params)
                 a.set_reduction_parameters(params, prepared_run=run, diff=diff)
             except (ValueError, OSError) as error:
+                from rawtims_gui.selection_help import selection_refusal, show_selection_blocked
+                if selection_refusal(error):
+                    show_selection_blocked(self.window, error)
                 panel.status.setText(f"Reduction failed: {error}")
                 return
             self.window._after_edit(rebuild=True)

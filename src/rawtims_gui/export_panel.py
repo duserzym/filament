@@ -29,6 +29,7 @@ from rawtims import branding
 from rawtims.contract import FractionRow
 from rawtims.fractions import COLLECTORS, SPIKE_TYPES, Fraction, database_link_warnings
 from rawtims_gui.database_dialog import ConnectDialog, LinkDialog
+from rawtims_gui.selection_help import open_help_link, selection_refusal, set_blocked_text
 from rawtims_gui.studio.widgets import ElidedLabel, set_style, set_table_item
 from rawtims_gui.studio.workers import FunctionWorker
 
@@ -212,6 +213,15 @@ class ExportPanel(QtWidgets.QWidget):
         self.problems.setWordWrap(True)
         self.problems.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.problems)
+        self.selection_notice = QtWidgets.QTextBrowser()
+        self.selection_notice.setObjectName('ExportSelectionBlocked')
+        self.selection_notice.setAccessibleName('Selection protected')
+        self.selection_notice.setMaximumHeight(180)
+        self.selection_notice.setOpenLinks(False)
+        self.selection_notice.setOpenExternalLinks(False)
+        self.selection_notice.anchorClicked.connect(lambda url: open_help_link(self.window(), url))
+        self.selection_notice.hide()
+        layout.addWidget(self.selection_notice)
         self.row_title = ElidedLabel("Row")
         self.row_title.setObjectName("SectionTitle")
         layout.addWidget(self.row_title)
@@ -584,6 +594,10 @@ class ExportPanel(QtWidgets.QWidget):
         height = self.fraction_table.horizontalHeader().height() + 22 * max(1, len(statuses)) + 4
         self.fraction_table.setFixedHeight(min(height, 22 * 6 + 30))
         self.problems.setToolTip(f"{len(lines)} export issues" if lines else "0 export issues")
+        selection_reasons = [line for line in lines if selection_refusal(line)]
+        self.selection_notice.setVisible(bool(selection_reasons))
+        if selection_reasons:
+            set_blocked_text(self.selection_notice, '\n'.join(selection_reasons))
         if lines:
             self.problems.setText("\n".join(lines))
             set_style(self.problems, f"#ExportProblems {{ color: {theme.text}; font-size: 12px; }}")

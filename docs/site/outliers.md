@@ -41,6 +41,8 @@ Where:
 
 For 206/207, the saved project excludes **{{ v.rejection.saved }}** cycles, leaving **{{ v.rejection.used }}**. A single legacy sigma pass starting from all positive workbook values excludes **{{ v.rejection.single_pass }}**. Do the masks match exactly? **{{ v.rejection.same | fmt }}**. Their symmetric difference contains **{{ v.rejection.different }}** cycle positions. Counts alone cannot establish how a saved mask was made.
 
-Tripoli's saved masks are **per ratio**. Ordinary filament export uses the same selection for all ratios in the output contract. This keeps ratios and their joint uncertainty based on the same cycles. This walkthrough uses the legacy audit route. It retains each ratio's saved mask and labels that choice `per_ratio`. The interactive slider holds those masks fixed; it does not reject again at each dead time.
+Tripoli's saved masks are **per ratio**. Ordinary filament export requires the same selection for the strict Pb group; loose ratios may differ with overlap/mismatch evidence. This keeps strict ratios and their joint uncertainty based on the same cycles. This walkthrough uses the legacy audit route. It retains each ratio's saved mask and labels that choice `per_ratio`. The interactive slider holds those masks fixed; it does not reject again at each dead time.
+
+In regular work, filament enforces one shared cycle selection across the linked Pb ratios as a deliberate upgrade over Tripoli. See [Shared cycle selection](shared-selection.md) for the exact group, how filters behave, and why it protects exported covariances.
 
 **In filament:** `rawtims.rules.legacy_two_sigma_rejections`, `legacy_chauvenet_rejections`, `chauvenet_rejections`; `rawtims.parity.replay_project`; `rawtims.fractions.require_shared_selection`.

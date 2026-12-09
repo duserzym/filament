@@ -34,6 +34,7 @@ data_files = [
     (str(PROJECT_ROOT / "release-notes" / "*.md"), "rawtims_gui/release-notes"),
     (str(SOURCE_ROOT / "rawtims_gui" / "studio" / "assets" / "icons"), "rawtims_gui/studio/assets/icons"),
     (str(PROJECT_ROOT / "docs" / "user-guide.md"), "guide"),
+    (str(PROJECT_ROOT / "docs" / "help"), "guide/help"),
     (str(PROJECT_ROOT / "docs" / "database-publication.md"), "guide"),
     (str(PROJECT_ROOT / "docs" / "recalculation-demo.md"), "guide"),
     (str(PROJECT_ROOT / "docs" / "tripoli-gap.md"), "guide"),

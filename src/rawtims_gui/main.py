@@ -78,6 +78,9 @@ from rawtims_gui.plots import PlotState, PlotWall
 from rawtims_gui.reduction_panel import ReductionController, ReductionPanel
 from rawtims_gui.rules_panel import SHARED_SELECTION_TOOLTIP, RulesPanel
 from rawtims_gui.run_info import RunInfoPanel
+from rawtims_gui.selection_help import (
+    help_button, selection_guard, selection_refusal, show_selection_blocked, show_selection_help,
+)
 from rawtims_gui.studio.theme import (
     NeumorphicFrame,
     WallpaperWidget,
@@ -802,6 +805,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.why_link = QtWidgets.QLabel('<a href="shared">Why?</a>')
         self.why_link.linkActivated.connect(lambda _url: self.show_shared_selection_help())
         controls.addWidget(self.why_link)
+        self.selection_help_button = help_button(self)
+        controls.addWidget(self.selection_help_button)
         self.fit_all_button = _tool(self.fit_all_action, "Fit all points")
         controls.addWidget(self.fit_all_button)
         controls.addWidget(_divider())
@@ -1310,6 +1315,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.legacy_notice.setText(" · ".join(lines))
             self.legacy_notice.setToolTip("\n".join(lines))
 
+    @selection_guard
     def preview_unify_selection(self):
         if self.analysis is None:
             return
@@ -1317,6 +1323,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if unify_dialog(self, self.analysis).exec() == QtWidgets.QDialog.DialogCode.Accepted:
             self.use_union_of_rejections()
 
+    @selection_guard
     def use_union_of_rejections(self) -> dict | None:
         if self.analysis is None:
             return None
@@ -1558,6 +1565,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return [key] if key else []
         return [k for k in analysis.keys if k not in analysis.group_keys]
 
+    @selection_guard
     def request_toggle(self, key: str, rows: list[int]) -> dict | None:
         """A click or box on a plot: exclude the cycles when any is included in that function, else include them."""
         analysis = self.analysis
@@ -1568,7 +1576,11 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             op = analysis.toggle_cycles(rows, self.edit_keys(key), include)
         except ValueError as error:
-            QtWidgets.QMessageBox.information(self, 'Selection protected', str(error))
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
+            else:
+                QtWidgets.QMessageBox.information(self, 'Selection protected', str(error))
+            self.statusBar().showMessage(str(error), 8000)
             return None
         self.last_row = int(rows[-1])
         self._after_edit()
@@ -1601,11 +1613,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.last_row = rows[-1]
         self.plot_wall.set_selection(frozenset(self.selection))
 
+    @selection_guard
     def _table_include(self, row: int, include: bool) -> None:
         analysis = self.analysis
         if analysis is None:
-            return
-        if analysis.frozen:
             return
         analysis.toggle_cycles([row], self.cycle_table.cycle_model.include_keys or self.edit_keys(self.focus_key), include)
         self.last_row = row
@@ -1617,6 +1628,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.selection = set()
         self._show_selection()
 
+    @selection_guard
     def reject_selection(self) -> dict | None:
         analysis = self.analysis
         if analysis is None:
@@ -1630,21 +1642,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(f"Excluded {count} selected cycle{'s' if count != 1 else ''}", 5000)
         return op
 
+    @selection_guard
     def toggle_block(self, block: int) -> dict | None:
         analysis = self.analysis
         if analysis is None:
-            return None
-        if analysis.frozen:
-            self.statusBar().showMessage('Frozen parent: use Unify selection to create an editable version.', 6000)
             return None
         op = analysis.toggle_block(block)
         self._after_edit()
         self.statusBar().showMessage(f"Block {block} {'included' if op['include'] else 'excluded'}", 5000)
         return op
 
+    @selection_guard
     def toggle_block_range(self, blocks):
         analysis = self.analysis
-        if analysis is None or analysis.frozen or not blocks:
+        if analysis is None or not blocks:
             return
         include = not bool(analysis.block_included[list(analysis.blocks).index(blocks[0])])
         for block in blocks:
@@ -1670,20 +1681,15 @@ class MainWindow(QtWidgets.QMainWindow):
         for block in sorted({int(analysis.run.block[row]) for row in rows}):
             self.toggle_block(block)
 
-    def show_shared_selection_help(self) -> None:
-        path = Path(__file__).resolve().parents[2] / "docs" / "shared-cycle-selection.md"
-        dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle("Why one cycle selection?")
-        dialog.resize(820, 520)
-        layout = QtWidgets.QVBoxLayout(dialog)
-        browser = QtWidgets.QTextBrowser()
-        browser.setMarkdown(path.read_text(encoding="utf-8") if path.is_file() else
-                            "Strict group ratios share one accepted-cycle mask.\n\n" + SHARED_SELECTION_TOOLTIP)
-        layout.addWidget(browser)
-        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.show()
+    def show_shared_selection_help(self):
+        return show_selection_help(self)
 
-    def set_synch(self, checked: bool) -> None:
+    @selection_guard
+    def set_synch(self, checked: bool | None = None) -> None:
+        # The guard's *args wrapper hides the parameter from Qt, so QAction.triggered
+        # may call this without the checked state; read it from the action instead.
+        if checked is None:
+            checked = self.synch_action.isChecked()
         analysis = self.analysis
         if analysis is None:
             return
@@ -1696,6 +1702,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                          else "SYNCH off: rejections apply only to the free function clicked", 5000)
         self._after_edit()
 
+    @selection_guard
     def undo(self) -> None:
         if self.reduction_mode == 'pb_composition':
             self.pb_composition.undo_mask()
@@ -1710,6 +1717,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     self._after_edit()
 
+    @selection_guard
     def redo(self) -> None:
         if self.reduction_mode == 'pb_composition':
             self.pb_composition.undo_mask(True)
@@ -1724,6 +1732,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     self._after_edit()
 
+    @selection_guard
     def reset_analysis(self, *, confirm: bool = True) -> bool:
         analysis = self.analysis
         if analysis is None:
@@ -1742,6 +1751,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return True
 
     # ------------------------------------------------------------- rules
+    @selection_guard
     def preview_rule(self) -> RuleProposal | None:
         """Commit the rule parameters (undoable settings), then show what the rule would reject. The mask is not changed."""
         analysis = self.analysis
@@ -1772,6 +1782,8 @@ class MainWindow(QtWidgets.QMainWindow):
             legacy = {"per_ratio": params["per_ratio"]} if rule.startswith("legacy_") else {}
             proposal = propose(keys, mapping=mapping if mapping is not None and mapping.function_keys else None, scope=params["scope"], **legacy)
         except ValueError as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Cannot preview the rule: {error}", 8000)
             return None
         self.preview = (analysis, proposal)
@@ -1782,6 +1794,7 @@ class MainWindow(QtWidgets.QMainWindow):
             f"Preview: {proposal.describe()}. Nothing would be rejected.", 8000)
         return proposal
 
+    @selection_guard
     def preview_objective(self, rule='expected_sigma_k', keys=None):
         analysis = self.analysis
         if analysis is None:
@@ -1791,6 +1804,8 @@ class MainWindow(QtWidgets.QMainWindow):
             proposal = (analysis.propose_expected_chauvenet(keys) if rule == 'expected_chauvenet' else
                         analysis.propose_expected_sigma_k(keys, k=3. if rule == 'expected_sigma_3' else 4.))
         except ValueError as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(str(error), 8000)
             self._after_edit()
             return None
@@ -1798,6 +1813,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._after_edit(keep_preview=True)
         return proposal
 
+    @selection_guard
     def apply_preview(self) -> dict | None:
         """Apply exactly the previewed proposal (recorded in the history; Undo reverts it)."""
         analysis = self.analysis
@@ -1807,6 +1823,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             op = analysis.apply_rule(proposal)
         except ValueError as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.preview = None
             self._after_edit()
             self.statusBar().showMessage(f'Cannot apply preview: {error}', 8000)
@@ -1823,12 +1841,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._after_edit()
 
     # ------------------------------------------------------- corrections
+    @selection_guard
     def set_analysis_setting(self, name: str, value: Any) -> dict | None:
         """Change a run setting through its history; statistics applies to the project."""
         if name == "stat_mode":
             try:
                 self.workspace.set_stat_mode(value)
             except ValueError as error:
+                if selection_refusal(error):
+                    show_selection_blocked(self, error)
                 self.statusBar().showMessage(f"Not changed: {error}", 8000)
                 return None
             self._after_edit()
@@ -1843,6 +1864,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             op = analysis.set_setting(name, value)
         except (KeyError, ValueError) as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Not changed: {error}", 8000)
             self._after_edit(keep_preview=True)
             return None
@@ -1860,6 +1883,7 @@ class MainWindow(QtWidgets.QMainWindow):
             plotted["ratios"] = [*new.function_keys, *extras] or plotted["ratios"]
         self._rebuild_view()
 
+    @selection_guard
     def edit_mapping(self, choice: dict[str, dict | None]) -> ElementMapping | None:
         analysis = self.analysis
         if analysis is None:
@@ -1868,6 +1892,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             mapping = self.workspace.set_mapping(analysis, choice)
         except (MappingError, ValueError) as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Mapping not changed: {error}", 8000)
             return None
         self._replot_mapping(analysis, old)
@@ -1951,6 +1977,8 @@ class MainWindow(QtWidgets.QMainWindow):
         rows, left_out = self.workspace.export_rows(datetime.now().astimezone(), session_info=info)
         if not rows:
             reasons = "; ".join(f"{fid}: {reason}" for fid, reason in left_out) or "no fractions open"
+            if selection_refusal(reasons):
+                show_selection_blocked(self, reasons)
             self.statusBar().showMessage(f"Nothing to export ({reasons})", 10000)
             return None
         if path is None:
@@ -1992,6 +2020,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             text = clipboard_text(fraction, separator=separator, full_precision=self.export_panel.full_precision.isChecked())
         except FractionError as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Nothing copied: {error}", 10000)
             return None
         QtWidgets.QApplication.clipboard().setText(text)
@@ -2016,6 +2046,8 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             written = write_cycles_csv(analysis, path)
         except (OSError, FractionError) as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Could not save: {error}", 10000)
             return None
         self.settings.setValue(EXPORT_DIR_KEY, str(written.parent))
@@ -2040,6 +2072,8 @@ class MainWindow(QtWidgets.QMainWindow):
             rows, fractions, skipped = self._review_export_data()
             written = write_xlsx(path, rows, fractions)
         except (ValueError, OSError, ImportError) as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Could not save XLSX: {error}", 10000)
             return None
         self.settings.setValue(EXPORT_DIR_KEY, str(written.parent))
@@ -2056,6 +2090,8 @@ class MainWindow(QtWidgets.QMainWindow):
             rows, fractions, skipped = self._review_export_data()
             written = write_tables_csv(folder, rows, fractions)
         except (ValueError, OSError) as error:
+            if selection_refusal(error):
+                show_selection_blocked(self, error)
             self.statusBar().showMessage(f"Could not save tables: {error}", 10000)
             return None
         self.settings.setValue(EXPORT_DIR_KEY, str(folder))
@@ -2610,7 +2646,9 @@ def main(argv: list[str] | None = None) -> int:
 
             from rawtims_gui.table_exports import write_xlsx
             from rawtims_gui.user_guide import check_guide_resources, show_user_guide
+            from rawtims_gui.help_texts import check_help_resources
             check_guide_resources()
+            check_help_resources()
             dialog = show_user_guide(window)
             for _ in range(4):
                 QtWidgets.QApplication.processEvents()

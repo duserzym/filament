@@ -680,32 +680,22 @@ truth](p8-mcmc1-forward-model.md) before interpreting these diagnostics.
 
 Use the **Database** menu to attach run evidence, open fractions by fraction/sample/batch UUID, publish ratio drafts or make them current, and send queued offline work. Run matching and rerun selection require explicit confirmation. See [Attach runs and publish ratios to upbdb](database-publication.md) for the complete workflow, offline behavior and headless command line.
 
-## Strict Pb selection and live correlations
+## Shared cycle selection
 
-Pb 206/204, 204/205, 206/207, 207/205 and 206/205 share one enforced cycle
-selection, including inverse and duplicate Pb views. Rejecting any member rejects
-the cycle throughout that group. 202/205 joins for 2535 tracers; with unknown
-spike type it joins conservatively. Set the fraction's Spike Type to 535 to use
-202/205 independently. 208/205 and diagnostics remain independently selectable.
-U oxide inputs/outputs and DS74 IC/DS retain their existing shared selection.
+filament enforces one shared cycle selection across the linked Pb ratios. This is a deliberate upgrade over Tripoli, which lets each ratio keep its own cycles. The engine enforces the rule rather than showing a warning, so the strict group cannot be split.
 
-Expected 4σ remains the default when verified expected-noise inputs exist.
-Other rules keep their own detection predicates; strict members apply the union
-of their flags once. Preview shows the retained n and error changes before Apply.
-Rules refuse an application below minimum n.
+**Strict and loose ratios.** Within each Pb run, `206Pb/204Pb`, `204Pb/205Pb`, `206Pb/207Pb`, `207Pb/205Pb`, and `206Pb/205Pb` share one cycle selection, including inverse views (`204/206`, `207/206`, `205/204`) and duplicate views. On 2535-spike runs, `202Pb/205Pb` joins the strict group, making six ratios. filament recognises a 2535 run from the fraction's **Spike Type** first, then spike/tracer metadata; if the spike type is unknown and `202Pb/205Pb` is present, filament conservatively treats `202Pb/205Pb` as strict. Select the fraction, open **Export**, scroll to **Fraction**, and choose `535` in **Spike Type** to keep `202Pb/205Pb` loose. `208Pb/205Pb`, `202Pb/205Pb` on explicit `535` runs, and diagnostic ratios not explicitly mapped to strict members stay loose and keep independent selections; their measured `rho` uses overlapping cycles kept by both ratios, marked `*` in the matrix, and records a loose-mismatch flag in the hand-off. U runs (oxide-corrected `238/235`, `233/235`, `238/233`) and DS74 common-Pb runs keep their existing shared selection unchanged.
 
-The ratio summary shows a symmetric **measured/empirical rho** matrix even before
-the hand-off row is complete. Filled group markers identify strict members; an
-asterisk identifies unequal selections. Hover for marginal n and overlap n. The
-Distributions view lists the focused ratio's correlations with marginal and
-overlap counts. Rho is recalculated on shared retained cycles; mixed-mask mean
-covariance remains approximate. Expected noise is a separate modelled diagnostic.
+**Why this matters.** Cycle by cycle, `206/204 × 204/205 = 206/205` and `206/207 × 207/205 = 206/205` because these ratios come from the same Daly beams. ID-TIMS reads `206/205` directly and uses the errors of `204/205` and `207/205` to infer how `206/205` covaries with `204/206` and `207/206`. If these ratios keep different cycles, the inferred covariances—and therefore the date uncertainties—are wrong. In a synthetic test (3,000 runs of 228 cycles; measured `rho` ≈ −0.97 for `206/204` vs `204/205`, ≈ −0.57 for `206/207` vs `207/205`), dropping cycles from `206/204` alone made the propagated product 2SE calculated from exported `rho` **37.6 % smaller** (23 random cycles dropped) and about **49 % smaller** (per-ratio Tripoli 2σ) than an overlap-weighted covariance diagnostic, at the median; this diagnostic is not a calibrated post-selection error. Enforcing the two pairs separately still allows selection-induced pair-minus-`206/205` gap changes with 5th–95th percentile ranges of −173.5 to +112.2 ppm and −148.2 to +145.2 ppm, respectively, so all five share one selection.
 
-Old sessions and Tripoli projects with equal strict selections remain editable,
-including loose mismatches. A strict-inconsistent project opens **FROZEN**, with
-its existing numbers and selections preserved. **Unify selection…** previews
-newly rejected rows, n, means, 2SE and rho. Creating the unified version preserves
-its frozen parent; Undo returns to that parent and Redo restores the child.
-Ordinary hand-off, clipboard and cycle exports refuse frozen reductions. The
-explicit archive API or publish CLI `--archive-per-ratio` labels preserved
-per-ratio results as an archive, which ID-TIMS refuses to reduce.
+**Outlier filters and the 4σ default.** Tripoli 2σ, Chauvenet (legacy and Java), kσ, and expected-noise rules still detect outliers ratio by ratio, unchanged. Any flag in a strict-group ratio removes that cycle from the whole strict group once, subject to the minimum-`n` guard. The old **Per-ratio masks (legacy)** option is gone. On clean synthetic runs with known illustrative noise (228 cycles, 3,000 runs; not an instrument calibration), Tripoli 2σ across the five strict ratios discards about 15.7 % of good cycles, while expected-noise 4σ discards about 0.08 cycle per run (≈0.03 %). Expected-noise **4σ** is therefore the default whenever raw data allow it; **Legacy 2σ (one pass)** and **Legacy Chauvenet (repeated)** remain available in **Rules** with a preview of cycles lost.
+
+**Live rho matrix and helper.** A live **Measured rho** matrix sits beside the ratio summary (`●` strict group, `○` loose, `*` mismatch: overlap `rho`) and updates on every edit. Modelled covariance, if shown, is labelled separately. **Distributions** lists the focused ratio's correlations with marginal `n` and overlap `n`. Any attempt to split the strict group is refused with a message, and the **"Why can't I pick cycles separately?"** helper on the filtering page stays available at all times.
+
+![Synthetic ratio summary and measured rho matrix](guide/shared-selection-matrix.png)
+
+![Synthetic selection helper over the filtering page](guide/shared-selection-helper.png)
+
+**Old projects and Tripoli `.trip` files.** Projects whose strict group already shares one selection open as normal editable work (loose mismatches stay kept and flagged). Otherwise, they open **FROZEN**: numbers stay unchanged, no filter re-runs, and nothing is silently merged. Frozen runs export only as a labelled archive. Click **Unify selection…** to preview before/after changes (newly rejected cycles, `n`, means, `2SE`, and `rho`) and create a new reduction version linked to the frozen original; **Undo** returns to the original.
+
+**Hand-off columns.** Contract `idtims-fractions/1` (clarification 12) keeps `Pb Cycle Selection` (`shared` only when all exported Pb masks match, `per_ratio` otherwise) and adds optional columns `Pb Selection Policy` (`filament-strict/1`), `Pb Strict Group Consistent`, `Pb Loose Selection Mismatch`, `Pb Selection Provenance`, and `Selection Archive`. ID-TIMS refuses new-policy rows whose strict group is inconsistent and carries `202Pb/205Pb` covariance into the common-Pb fraction on 2535 runs.

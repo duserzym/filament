@@ -25,6 +25,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from rawtims.analysis import Analysis
 from rawtims.rules import RuleProposal
+from rawtims_gui.selection_help import help_button
 
 RULES = {"chauvenet": "Java Chauvenet (one pass)", "k_sigma": "k-σ, iterative",
          "legacy_two_sigma": "Legacy 2σ (one pass)", "legacy_chauvenet": "Legacy Chauvenet (repeated)",
@@ -134,6 +135,11 @@ class RulesPanel(QtWidgets.QWidget):
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 6, 0, 0)
         outer.setSpacing(6)
+        help_row = QtWidgets.QHBoxLayout()
+        help_row.addStretch(1)
+        self.selection_help_button = help_button(self)
+        help_row.addWidget(self.selection_help_button)
+        outer.addLayout(help_row)
         form = QtWidgets.QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setHorizontalSpacing(8)
