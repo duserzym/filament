@@ -2,7 +2,6 @@
 from pathlib import Path
 import re
 import runpy
-import subprocess
 
 import numpy as np
 import pyqtgraph as pg
@@ -30,10 +29,12 @@ def test_tokens_complete_and_valid(theme):
 def test_plot_sources_have_no_colour_literals():
     root = Path(__file__).resolve().parents[1]
     paths = [str(root / 'src/rawtims_gui' / name) for name in ('plots.py', 'review_layouts.py')]
-    # A grep guard covers hex, CSS rgb(a), QColor channel triples and named colours.
-    result = subprocess.run(['rg', '-n', r'#[0-9a-fA-F]{3,8}\b|rgba?\(|QColor\(\s*\d|["\x27](red|blue|black|white|pink|yellow|green|grey|gray)["\x27]', *paths],
-                            capture_output=True, text=True)
-    assert result.returncode == 1, result.stdout + result.stderr
+    # Scan in Python so the guard also runs on hosts without ripgrep.
+    pattern = re.compile(r'#[0-9a-fA-F]{3,8}\b|rgba?\(|QColor\(\s*\d|["\x27](red|blue|black|white|pink|yellow|green|grey|gray)["\x27]')
+    matches = [f'{Path(path).name}:{number}: {line}' for path in paths
+               for number, line in enumerate(Path(path).read_text().splitlines(), 1)
+               if pattern.search(line)]
+    assert not matches, '\n'.join(matches)
     for path in paths:
         assert 'plot_palette(' in Path(path).read_text()
     source = Path(paths[0]).read_text()

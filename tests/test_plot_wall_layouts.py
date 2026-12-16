@@ -70,6 +70,79 @@ def test_switch_preserves_live_plots_masks_selection_history_and_views(viewer, m
         assert w.review_shell.focused and QtWidgets.QApplication.focusWidget() is focus
 
 
+@pytest.fixture
+def pending_wall(viewer, monkeypatch):
+    wall = viewer.plot_wall
+    # Fix visibility so this exercises both immediate and deferred rendering
+    # independently of screen geometry or the diagnostic timer's deadline.
+    monkeypatch.setattr(wall, 'in_view', lambda card: card is wall.cards[0])
+    return wall
+
+
+def assert_pending_selection_survives_flush(viewer, wall, rows, monkeypatch, flush):
+    pending = [card for card in wall.cards if card._pending_state is not None]
+    assert pending and len(pending) < len(wall.cards)
+    masks = viewer.analysis.effective.copy()
+    history = viewer.analysis.history_count
+    assert viewer.selection == rows and wall.state.selection == rows
+    assert all(plot.selected_rows == rows for plot in wall.plots)
+    if flush == 'visible':
+        monkeypatch.setattr(wall, 'in_view', lambda _card: True)
+        wall.refresh_visible()
+    elif flush == 'lookup':
+        for card in pending:
+            wall.plot(card.plot.key)
+    else:
+        wall.refresh_diagnostics()
+    assert all(card._pending_state is None for card in wall.cards)
+    assert viewer.selection == rows and wall.state.selection == rows
+    for plot in wall.plots:
+        assert plot.selected_rows == rows
+        mask = np.isin(plot.rows_shown, list(rows))
+        x, y = plot.ring.getData()
+        np.testing.assert_array_equal(x, plot.x_shown[mask])
+        np.testing.assert_array_equal(y, plot.y_display[mask])
+    np.testing.assert_array_equal(viewer.analysis.effective, masks)
+    assert viewer.analysis.history_count == history
+
+
+@pytest.mark.parametrize('flush', ['quiet', 'visible', 'lookup'])
+def test_select_while_cards_pending_survives_flush(viewer, pending_wall, monkeypatch, flush):
+    key = pending_wall.plots[0].key
+    viewer.request_toggle(key, [10])
+    pending_wall.diagnostic_timer.stop()
+    viewer.request_select(key, [15], False)
+    viewer.request_select(key, [15, 17], False)
+    assert_pending_selection_survives_flush(viewer, pending_wall, {15, 17}, monkeypatch, flush)
+
+
+@pytest.mark.parametrize('flush', ['quiet', 'visible', 'lookup'])
+def test_clear_while_cards_pending_survives_flush(viewer, pending_wall, monkeypatch, flush):
+    key = pending_wall.plots[0].key
+    viewer.request_select(key, [15, 17], False)
+    viewer.request_toggle(key, [10])
+    pending_wall.diagnostic_timer.stop()
+    viewer.clear_selection()
+    assert_pending_selection_survives_flush(viewer, pending_wall, set(), monkeypatch, flush)
+
+
+@pytest.mark.parametrize('rows', [frozenset({12}), frozenset()])
+def test_preview_refresh_replaces_pending_snapshot(viewer, pending_wall, rows):
+    from dataclasses import replace
+
+    wall = pending_wall
+    key = wall.plots[0].key
+    wall.refresh(replace(wall.state, preview={plot.key: frozenset({11}) for plot in wall.plots}))
+    wall.refresh(replace(wall.state, preview={plot.key: rows for plot in wall.plots}))
+    wall.diagnostic_timer.stop()
+    assert any(card._pending_state is not None for card in wall.cards)
+    viewer.request_select(key, [15, 17], False)
+    wall.refresh_diagnostics()
+    for plot in wall.plots:
+        assert plot.preview_rows == rows
+        assert len(plot.preview_points.data) == len(rows)
+
+
 def test_stacked_axis_shared_strip_and_linked_pan_from_every_plot(viewer):
     wall = viewer.plot_wall
     assert wall.plot_layout == 'stacked' and wall.column_count() == 1

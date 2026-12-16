@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -675,6 +675,14 @@ class ReviewPlotWall(PlotWall):
                     card.refresh(self.state)
             if self.cards:
                 self.shared_blocks.refresh(self.state.analysis)
+
+    def set_selection(self, rows):
+        super().set_selection(rows)
+        # A delayed redraw must keep the selection already shown by the wall.
+        for card in self.cards:
+            state = getattr(card, '_pending_state', None)
+            if state is not None:
+                card._pending_state = replace(state, selection=frozenset(rows))
 
     def in_view(self, card):
         area = QtCore.QRect(QtCore.QPoint(), self.viewport().size())
