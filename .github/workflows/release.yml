@@ -176,7 +176,7 @@ jobs:
           set -euo pipefail
           flags=()
           if test "$SIGNED" != true; then flags+=(--unsigned); fi
-          python scripts/release_assets.py "${flags[@]}"
+          python scripts/release_assets.py ${flags[@]+"${flags[@]}"}
       - name: Release notes and contributors
         env:
           GH_TOKEN: ${{ github.token }}
