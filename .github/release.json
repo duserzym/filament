@@ -1,0 +1,26 @@
+{
+  "zip_checksum": true,
+  "source_dir": "src",
+  "explicit_build_dirs": true,
+  "zip_platform": "darwin-arm64",
+  "extras": [
+    "gui",
+    "build"
+  ],
+  "extra_requirements": [
+    "mkdocs==1.6.1",
+    "mkdocs-material==9.8.1",
+    "mkdocs-macros-plugin==1.5.0",
+    "pymdown-extensions==13.1",
+    "pytest",
+    "pillow"
+  ],
+  "repo": "duserzym/filament",
+  "app": "filament",
+  "title": "filament",
+  "executable": "filament",
+  "archive_prefix": "filament",
+  "zip_prefix": "filament",
+  "updater_package": "rawtims_gui",
+  "build_root_env": "RAWTIMS_BUILD_ROOT"
+}

@@ -1,5 +1,11 @@
 # Agent notes
 
+## CI triggers
+
+**CI stays quiet.** Workflows run on `v*` tags, `workflow_dispatch`,
+and a push to `main` that changes `release-notes/`. Never add
+pull-request triggers. Ordinary pushes stay quiet.
+
 ## Review rule: no reason not to use it
 
 Set by Yiming on 2026-12-01 for the whole lab app series. Every change and every review must pass both halves:
