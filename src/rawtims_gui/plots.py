@@ -735,6 +735,8 @@ class PlotWall(QtWidgets.QScrollArea):
         self.viewport().setAutoFillBackground(False)
         self.container.setStyleSheet("#PlotWallContainer { background: transparent; }")
         self.plots: list[CyclePlot] = []
+        self._navigation_target = None
+        self.verticalScrollBar().rangeChanged.connect(self._scroll_to_focused)
         self.state: PlotState | None = None
         self._columns = 0
         self.navigation_mode = "review"
@@ -781,6 +783,10 @@ class PlotWall(QtWidgets.QScrollArea):
             plot._update_pins()
 
     def set_plots(self, keys: Sequence[str], state: PlotState | None) -> None:
+        self._navigation_target = None
+        # Hiding a focused plot can move native focus to another retiring plot.
+        for plot in self.plots:
+            plot.removeEventFilter(self)
         for plot in self.plots:
             self.grid.removeWidget(plot)
             plot.hide()
@@ -802,6 +808,7 @@ class PlotWall(QtWidgets.QScrollArea):
                 plot.selectRequested.connect(self.selectRequested)
                 plot.blockToggleRequested.connect(self.blockToggleRequested)
                 plot.focused.connect(self.focused)
+                plot.installEventFilter(self)
                 plot.cycleHovered.connect(self.set_hover_cycle)
                 if self.plots and state.display.rejected != 'HIDE':
                     plot.setXLink(self.plots[0])
@@ -834,6 +841,50 @@ class PlotWall(QtWidgets.QScrollArea):
             if plot.key == key:
                 return plot
         raise KeyError(key)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Type.FocusIn:
+            for plot in self.plots:
+                target = self.navigation_widget(plot)
+                if watched is plot or watched is target or target.isAncestorOf(watched):
+                    self.focused.emit(plot.key)
+                    break
+        return super().eventFilter(watched, event)
+
+    def navigation_widget(self, plot):
+        return plot
+
+    def focus_plot(self, key: str, companion: str | None = None) -> None:
+        """Focus one plot and scroll both into view when their cards fit."""
+        plot = self.plot(key)
+        target = self.navigation_widget(plot)
+        self._navigation_target = (key, companion)
+        target.setFocus(QtCore.Qt.FocusReason.ShortcutFocusReason)
+        self._scroll_to_plots(key, companion)
+
+    def _scroll_to_focused(self, *_args):
+        # View changes can deliver several layout/range updates. Follow those
+        # while this navigation target holds focus; ordinary scrolling is free.
+        if self._navigation_target is not None:
+            key, companion = self._navigation_target
+            plot = next((plot for plot in self.plots if plot.key == key), None)
+            if plot is not None and self.navigation_widget(plot).hasFocus():
+                self._scroll_to_plots(key, companion)
+
+    def _scroll_to_plots(self, key, companion):
+        target = self.navigation_widget(self.plot(key))
+        self.grid.activate()
+        rect = QtCore.QRect(target.mapTo(self.container, QtCore.QPoint()), target.size())
+        if companion is not None and any(plot.key == companion for plot in self.plots):
+            other = self.navigation_widget(self.plot(companion))
+            pair = rect.united(QtCore.QRect(other.mapTo(self.container, QtCore.QPoint()), other.size()))
+            if pair.height() <= self.viewport().height() and pair.width() <= self.viewport().width():
+                rect = pair
+        bar = self.verticalScrollBar()
+        if rect.top() < bar.value() or rect.height() > self.viewport().height():
+            bar.setValue(rect.top())
+        elif rect.bottom() >= bar.value() + self.viewport().height():
+            bar.setValue(rect.bottom() - self.viewport().height() + 1)
 
     def apply_theme(self) -> None:
         theme = active_theme()

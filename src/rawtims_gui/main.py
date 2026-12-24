@@ -816,6 +816,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         from rawtims_gui.correlations import CorrelationPanel
         self.correlation_panel = CorrelationPanel()
+        self.correlation_panel.ratioActivated.connect(self._activate_ratio)
+        self.correlation_panel.pairActivated.connect(self._activate_ratio)
+        self.correlation_panel.set_current(None)
         layout.addWidget(self.correlation_panel)
         bar = QtWidgets.QFrame()
         bar.setObjectName("PlotControlBar")
@@ -1295,6 +1298,44 @@ class MainWindow(QtWidgets.QMainWindow):
         self.centre_stack.setCurrentWidget(self.review_page)
 
     # ------------------------------------------------------- plot / view
+    @property
+    def focus_key(self) -> str | None:
+        return self._focus_key
+
+    @focus_key.setter
+    def focus_key(self, key: str | None) -> None:
+        self._focus_key = key
+        # Focus also changes in the table, distributions and run picker.
+        self._sync_current_ratio()
+
+    def _sync_current_ratio(self) -> None:
+        if hasattr(self, 'correlation_panel'):
+            analysis = self.analysis
+            key = self.focus_key
+            self.correlation_panel.set_current(key if analysis is not None and key in analysis.ratio_keys else None)
+
+    def _activate_ratio(self, key: str, companion: str | None = None) -> None:
+        """Navigate without editing cycle selection, reduction or session state."""
+        analysis = self.analysis
+        if analysis is None or key not in analysis.ratio_keys:
+            return
+        if companion not in analysis.ratio_keys:
+            companion = None
+        # Keep the inspector tab: only the centre view changes.
+        self.centre_stack.setCurrentWidget(self.review_page)
+        if self.plot_mode != 'ratios':
+            self.set_plot_mode('ratios')
+        keys = self.plotted_keys('ratios')
+        wanted = [ratio for ratio in (key, companion) if ratio is not None and ratio not in keys]
+        if wanted:
+            self.set_plotted(keys + wanted, 'ratios', keep_preview=True)
+        self.plot_wall.focus_plot(key, companion)
+        self._set_focus_key(key)
+        # Switching views can defer the scroll area's range until layout runs.
+        QtCore.QTimer.singleShot(0, self, lambda: self.plot_wall.focus_plot(key, companion)
+                                if self.analysis is analysis and self.focus_key == key
+                                and self.plot_mode == 'ratios' else None)
+
     def plotted_keys(self, kind: str | None = None) -> list[str]:
         analysis = self.analysis
         if analysis is None:
@@ -1341,6 +1382,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.plot_wall.refresh(state, rebuild=rebuild)
         self.cycle_table.cycle_model.set_preview(self.preview_rows())
         self.correlation_panel.refresh(self.analysis)
+        self._sync_current_ratio()
         self.stats_panel.update_stats(self.analysis, self.mapping, self.stats_keys())
         self.rules_panel.update_panel(self.analysis, self.current_proposal())
         self._refresh_corrections()
@@ -1584,7 +1626,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if self.function_list.item(row).checkState() == QtCore.Qt.CheckState.Checked]
         self.set_plotted(keys)
 
-    def set_plotted(self, keys: Sequence[str], kind: str | None = None) -> None:
+    def set_plotted(self, keys: Sequence[str], kind: str | None = None, *, keep_preview: bool = False) -> None:
         """Set the functions plotted in Ratios or Intensities mode (plotted ones keep their place; new ones follow in file order)."""
         analysis = self.analysis
         if analysis is None:
@@ -1596,7 +1638,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._plotted[id(analysis)][kind] = order
         if self.focus_key not in order:
             self.focus_key = (order or [None])[0]
-        self._rebuild_view()
+        self._rebuild_view(keep_preview=keep_preview)
 
     def plot_contract_ratios(self) -> None:
         mapping = self.mapping

@@ -611,6 +611,10 @@ class ReviewPlotWall(PlotWall):
             self.window().review_shell.restore_all()
         self.maximised = None
         for card in self.cards:
+            card.removeEventFilter(self)
+            card.header.removeEventFilter(self)
+            card.plot.removeEventFilter(self)
+        for card in self.cards:
             self.grid.removeWidget(card)
             card.hide()
             card.deleteLater()
@@ -621,6 +625,8 @@ class ReviewPlotWall(PlotWall):
             plot.setMinimumHeight(152)
             card = RatioCard(plot, self.toggle_card)
             self.cards.append(card)
+            card.installEventFilter(self)
+            card.header.installEventFilter(self)
             card.refresh(state)
             card.set_stacked(self.plot_layout == 'stacked')
         self.tools.hide()
@@ -741,6 +747,19 @@ class ReviewPlotWall(PlotWall):
             if card.plot.key == key and getattr(card, '_pending_state', None) is not None:
                 self._flush_pending(card)
         return super().plot(key)
+
+    def navigation_widget(self, plot):
+        return next((card for card in self.cards if card.plot is plot), plot)
+
+    def focus_plot(self, key, companion=None):
+        if self.maximised is not None and (self.maximised.plot.key != key or companion not in (None, key)):
+            shell = getattr(self.window(), 'review_shell', None)
+            if shell is not None:
+                shell.restore_all()
+            # Also cover card maximisation without an outer shell snapshot.
+            if self.maximised is not None:
+                self._toggle_card(self.maximised)
+        super().focus_plot(key, companion)
 
     def apply_theme(self):
         super().apply_theme()
