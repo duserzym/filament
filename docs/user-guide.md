@@ -388,7 +388,9 @@ command (optional)**. It runs without a shell and receives `--open PATH`.
 Choose **Help → Walkthrough: change the dead time**. If unavailable, choose
 **Help → Choose walkthrough examples folder…** and point to the read-only Boise
 examples. Step 1 opens KD33 z1 Pb and U with the exact legacy per-ratio masks.
-Keep those masks while comparing the reference numbers below.
+Both runs are frozen, so they cannot be edited yet. Press **Unify Pb and U
+selection…**, read each before/after preview and choose **Create unified version**
+twice. **Next** stays blocked until both runs are unified. The frozen originals are kept.
 
 ![Walkthrough step 1](guide/walkthrough-1.png)
 
@@ -403,8 +405,9 @@ Press **Apply**, then **Next**.
 ## Walkthrough: compare the changes
 
 Collapse **Edit parameters (staged)** and read the diff. Undo and Redo to compare.
-The GUI compares the acquired workbook with raw reprocessing at 40 ns. With the
-legacy masks, the means are:
+The GUI compares the acquired workbook with raw reprocessing at 40 ns, using your
+unified selection. The reference means below use the legacy per-ratio masks
+instead, so your values differ slightly:
 
 | Pb ratio | Acquired workbook, 36.3 ns | Raw, 40 ns |
 |---|---:|---:|
@@ -422,7 +425,7 @@ The raw-to-raw mean changes are about +0.17010%, +0.16112%, +0.07882%, −0.0821
 
 ## Walkthrough: compare reference dates
 
-Read these dates from the separate age engine, with the same legacy masks and
+These dates came from the separate age engine, with the same legacy masks and
 fixed tracer/blank/fractionation/Th-correction settings. They are reference results,
 not live dates calculated by this viewer.
 
@@ -435,11 +438,11 @@ not live dates calculated by this viewer.
 See [the recalculation demonstration](recalculation-demo.md) for 2σ uncertainties,
 raw 36.3 ns controls, settings, route differences and reproducibility.
 
-## Walkthrough: adopt shared cycles
+## Walkthrough: export the unified result
 
-Press **Next** for step 4, then **Use shared cycles for export**. This takes the
-union of rejections in Pb and U. It changes the means and dates from the reference
-tables above; do not treat those legacy-mask dates as your shared-cycle result.
+Press **Next** for step 4. The export uses the selections you unified in step 1.
+Its means and dates differ from the reference tables above; do not treat those
+legacy-mask dates as your unified result.
 Check the Export preview, save the session and export CSV or XLSX.
 
 ![Walkthrough step 4](guide/walkthrough-4.png)
