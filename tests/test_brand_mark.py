@@ -131,7 +131,7 @@ def test_rail_brand_lockup_and_collapsed_strip(qt_settings_folder, monkeypatch, 
         mark = rail.findChild(BrandMark)
         assert mark is window.rail_brand_mark
         assert not mark.pixmap().isNull()
-        assert 14 <= mark.icon_size <= 26
+        assert mark.icon_size == 36
 
         top_item = rail.layout().itemAt(0)
         assert top_item is not None and top_item.layout() is not None
@@ -148,7 +148,7 @@ def test_rail_brand_lockup_and_collapsed_strip(qt_settings_folder, monkeypatch, 
             strip = window.review_shell.rail_strip
             strip_mark = strip.findChild(BrandMark)
             assert strip_mark is not None and not strip_mark.pixmap().isNull()
-            assert strip_mark.icon_size == 16
+            assert strip_mark.icon_size == 28
             assert strip.minimumWidth() == strip.maximumWidth() == 40
             assert strip.property("collapsedStrip") is True
             expand = window.review_shell.rail_expand_button

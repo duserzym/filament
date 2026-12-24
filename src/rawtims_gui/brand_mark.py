@@ -8,7 +8,7 @@ from shiboken6 import isValid
 from rawtims import branding
 from rawtims_gui.app_icon import build_app_icon
 
-RAIL_BRAND_ICON_SIZE = 20
+RAIL_BRAND_ICON_SIZE = 36
 RAIL_STRIP_ICON_SIZE = 16
 RAIL_STRIP_WIDTH = 26
 ABOUT_ICON_SIZE = 96

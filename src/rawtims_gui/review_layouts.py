@@ -1140,7 +1140,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.rail_expand_button.setFixedSize(28, 28)
         strip_row.addWidget(self.rail_expand_button, 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
         from rawtims_gui.brand_mark import BrandMark
-        strip_row.addWidget(BrandMark(16), 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
+        strip_row.addWidget(BrandMark(28), 0, QtCore.Qt.AlignmentFlag.AlignHCenter)
         strip_row.addStretch(1)
         self.rail_strip.setVisible(old_rail.isHidden())
         self.work_row.addWidget(self.rail_strip)
