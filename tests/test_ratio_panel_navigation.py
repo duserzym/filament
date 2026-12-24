@@ -1,10 +1,13 @@
 """Navigation through the shared panel contract, independent of its painting."""
 import math
+import sys
 from copy import deepcopy
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from shiboken6 import isValid
 
 from rawtims import session as session_io
 from rawtims.analysis import Analysis, replay
@@ -392,3 +395,198 @@ def test_keyboard_moves_and_activates(qt_settings_folder):
     QtTest.QTest.keyClick(panel.matrix, K.Key_Escape)
     assert not panel.matrix.hasFocus()
     panel.close()
+
+
+class PanelSnapshot:
+    """Mutable, synthetic statistics without acquisition files or mapping work."""
+
+    mapping = None
+
+    def __init__(self, count=7):
+        self.ratio_keys = ['206/204 D', '206/205 D', '207/205 D', '204/205 D',
+                           '208/205 D', '206/207 D', '202/205 D'][:count]
+        self.group_keys = self.ratio_keys[:4]
+        self.mean, self.se, self.n = 1.0, .001, 9
+
+    def stats(self, key):
+        return SimpleNamespace(mean=self.mean, se=self.se, n_used=self.n)
+
+    def correlation_matrix(self):
+        k = len(self.ratio_keys)
+        return {'keys': list(self.ratio_keys), 'rho': np.eye(k), 'n': np.full(k, self.n),
+                    'overlap': np.full((k, k), self.n), 'mismatch': np.zeros((k, k), bool)}
+
+
+@pytest.fixture
+def evidence_panel(qt_settings_folder):
+    app = build_application(['ratio-panel-regressions'], theme_mode='light')
+    panel = CorrelationPanel()
+    panel.resize(1200, panel.height())
+    panel.refresh(PanelSnapshot())
+    panel.show()
+    app.setActiveWindow(panel)
+    settle()
+    yield panel
+    if isValid(panel):
+        panel.close()
+
+
+def summary_text(panel, kind='summary'):
+    """Record the actual strings and rectangles handed to QPainter."""
+    surface = getattr(panel, kind)
+    surface._ensure_columns()
+    image = QtGui.QImage(surface.size(), QtGui.QImage.Format.Format_ARGB32)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(image)
+    calls = []
+
+    class Recorder:
+        def __getattr__(self, name):
+            return getattr(painter, name)
+
+        def drawText(self, rect, flags, text):
+            calls.append((rect, text))
+            painter.drawText(rect, flags, text)
+
+    try:
+        getattr(surface, f'_paint_{kind}')(Recorder(), panel._ensure_palette(), panel._ensure_fonts(), surface.rect())
+    finally:
+        painter.end()
+    return calls
+
+
+@pytest.mark.parametrize('width', [430, 1200])
+@pytest.mark.parametrize('mean,se,n', [(1., .001, 10), (1.23456e-105, 1.235e5, 10000)])
+def test_numeric_columns_refresh_and_never_silently_clip(evidence_panel, width, mean, se, n):
+    panel = evidence_panel
+    analysis = PanelSnapshot()
+    panel.resize(width, panel.height())
+    panel.refresh(analysis)
+    summary_text(panel)  # Warm both layout caches before changing only statistics.
+    analysis.mean, analysis.se, analysis.n = mean, se, n
+    panel.refresh(analysis)
+    calls = summary_text(panel)
+    metrics = panel._ensure_fonts().fm_numeric
+    surface = panel.summary
+    y = surface._row_rect(0).y()
+    numeric = [(rect, text) for rect, text in calls if rect.y() == y][1:]
+    expected = dict(zip(('Mean', '2SE', 'n'), surface.rows[0][1:]))
+    for (name, _, _), (rect, text) in zip(surface._summary_cols[1:], numeric):
+        raw = expected[name]
+        assert metrics.horizontalAdvance(text) <= rect.width()
+        assert text == raw or '…' in text
+        if width == 1200:
+            assert text == raw  # Ample room must preserve exponents and the entire count.
+    assert panel.height() == panel.minimumHeight() == panel.maximumHeight() == 176
+
+
+def test_numeric_columns_keep_grown_widths_on_cycle_edits(evidence_panel):
+    panel = evidence_panel
+    analysis = PanelSnapshot()
+    panel.refresh(analysis)
+    summary_text(panel)
+    analysis.mean, analysis.se, analysis.n = 1.23456e105, 1.235e5, 10000
+    panel.refresh(analysis)
+    summary_text(panel)
+    grown = (panel.summary.geometry(), list(panel.summary._summary_cols))
+    for n in (9, 10, 9):
+        analysis.mean, analysis.se, analysis.n = 1., .001, n
+        panel.refresh(analysis)
+        summary_text(panel)
+        assert (panel.summary.geometry(), panel.summary._summary_cols) == grown
+
+
+@pytest.mark.parametrize('change', ['shrink', 'shrink-in-range', 'full-keys', 'analysis', 'split', 'resize'])
+def test_refresh_discards_stale_interaction_targets(evidence_panel, change):
+    panel = evidence_panel
+    analysis = PanelSnapshot()
+    panel.refresh(analysis)
+    panel.summary._focus_row = 5
+    panel.matrix._focus_cell = (5, 2)
+    panel._set_hover('matrix', 'cell', 0 if change == 'shrink-in-range' else 5, 2)
+    if change.startswith('shrink'):
+        analysis.ratio_keys = analysis.ratio_keys[:3]
+    elif change == 'full-keys':
+        analysis.ratio_keys = [key + ' replacement' for key in analysis.ratio_keys]
+    elif change == 'analysis':
+        analysis = PanelSnapshot()
+    elif change == 'split':
+        analysis.group_keys = analysis.ratio_keys[:2]
+    else:
+        panel.resize(430, panel.height())
+        settle()
+    panel.refresh(analysis)
+    assert (panel._hover_source, panel._hover_kind, panel._hover_row, panel._hover_col) == (None,) * 4
+    if change in ('shrink', 'shrink-in-range', 'full-keys', 'analysis'):
+        assert panel.summary._focus_row is None
+        assert panel.matrix._focus_cell is None
+        activated = []
+        panel.ratioActivated.connect(activated.append)
+        QtTest.QTest.keyClick(panel.summary, QtCore.Qt.Key.Key_Return)
+        assert activated == [analysis.ratio_keys[0]]
+
+
+def test_keyboard_highlight_is_erased_when_hover_takes_over(evidence_panel):
+    panel = evidence_panel
+    panel._set_hover(None, None, None, None)
+    panel.matrix.setFocus()
+    panel.matrix._focus_cell = (0, 1)
+    panel._on_focus_changed()
+    settle()
+    assert panel.matrix.hasFocus()
+    panel._set_hover('summary', 'row', 5, None)
+    settle()
+    screen = QtWidgets.QApplication.primaryScreen()
+    incremental = screen.grabWindow(panel.winId()).toImage()
+    assert not incremental.isNull()
+    panel.summary.repaint()
+    panel.matrix.repaint()
+    settle()
+    assert incremental == screen.grabWindow(panel.winId()).toImage()
+
+
+def test_deleting_panel_with_focused_child_is_safe(evidence_panel, monkeypatch):
+    panel = evidence_panel
+    panel.summary.setFocus()
+    settle()
+    assert panel.summary.hasFocus()
+    errors = []
+    monkeypatch.setattr(sys, 'excepthook', lambda *error: errors.append(error))
+    panel.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert not isValid(panel)
+    assert not errors
+
+
+@pytest.mark.parametrize('width', [300, 430, 1200])
+@pytest.mark.parametrize('height', [700, 1000])
+def test_matrix_numbers_fit_or_elide_visibly(evidence_panel, width, height):
+    panel = evidence_panel
+    panel.fit_height(height)
+    panel.resize(width, panel.height())
+    settle()
+    calls = summary_text(panel, 'matrix')
+    surface = panel.matrix
+    first_y = surface._row_rect(0).y()
+    numeric = [(rect, text) for rect, text in calls
+               if rect.y() >= first_y and rect.x() >= surface._matrix_cell_x0]
+    assert len(numeric) == 49
+    metrics = panel._ensure_fonts().fm_numeric
+    for rect, text in numeric:
+        assert metrics.horizontalAdvance(text) <= rect.width()
+        assert text in ('+0.00', '+1.00') or '…' in text
+
+
+def test_ordinary_refresh_preserves_keyboard_and_hover_targets(evidence_panel):
+    panel = evidence_panel
+    analysis = PanelSnapshot()
+    analysis.n = 24
+    panel.refresh(analysis)
+    panel.summary._focus_row = 5
+    panel.matrix._focus_cell = (5, 2)
+    panel._set_hover('matrix', 'cell', 0, 2)
+    analysis.n = 23
+    panel.refresh(analysis)
+    assert panel.summary._focus_row == 5
+    assert panel.matrix._focus_cell == (5, 2)
+    assert panel._effective_target() == ('matrix', 'cell', 0, 2)

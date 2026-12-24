@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import isValid
 
 from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.studio.theme import THEMES, ThemeSpec, active_theme, theme_color
@@ -270,7 +271,7 @@ def _heatmap_brush(rho: float, pal: _VisualPalette) -> QtGui.QBrush | None:
 class _CorrelationSurface(QtWidgets.QWidget):
     """Fixed geometry and native QPainter table surface with keyboard and hover support."""
 
-    def __init__(self, kind: str, panel: 'CorrelationPanel'):
+    def __init__(self, kind: str, panel: CorrelationPanel):
         super().__init__(panel)
         self.kind = kind
         self._panel = panel
@@ -284,11 +285,13 @@ class _CorrelationSurface(QtWidgets.QWidget):
         self._col_cache_key: tuple | None = None
         self._summary_cols: list[tuple[str, float, float]] = []
         self._summary_elided_ratios: list[str] = []
+        self._summary_elided_numbers: dict[tuple[str, int], str] = {}
         self._summary_show_empirical: bool = True
         self._matrix_row_x: float = 0.0
         self._matrix_row_w: float = 0.0
         self._matrix_cell_x0: float = 0.0
         self._matrix_cell_w: float = 0.0
+        self._matrix_elide_numbers = False
         self._matrix_col_labels: list[str] = []
         self._matrix_row_labels: list[str] = []
         self._matrix_grid_right: float = 0.0
@@ -317,7 +320,8 @@ class _CorrelationSurface(QtWidgets.QWidget):
         fonts = self._panel._ensure_fonts()
         w = self.width()
         total_keys = len(self.data['keys']) if self.data is not None else 0
-        key = (w, self.pixels, fonts.base_key, self._panel._labels_sig, total_keys)
+        key = (w, self.pixels, fonts.base_key, self._panel._labels_sig,
+               self._panel._numeric_widths, total_keys)
         if self._col_cache_key == key:
             return
         self._col_cache_key = key
@@ -328,6 +332,7 @@ class _CorrelationSurface(QtWidgets.QWidget):
             self._compute_matrix_columns(w, fonts)
 
     def _compute_summary_columns(self, width: int, fonts: _FontSet) -> None:
+        self._summary_elided_numbers.clear()
         pad_l = 8.0 if width >= 175 else 5.0
         pad_r = 8.0 if width >= 175 else 4.0
         usable = max(0.0, width - pad_l - pad_r)
@@ -336,16 +341,11 @@ class _CorrelationSurface(QtWidgets.QWidget):
             return
         # Cap total column spread so rows stay effortless to scan on wide screens.
         table_w = min(usable, 300.0 if self.pixels >= 11 else 276.0)
-        fm_l, fm_n, fm_h = fonts.fm_label, fonts.fm_numeric, fonts.fm_header
+        fm_l, fm_h = fonts.fm_label, fonts.fm_header
         marker_pad = 10.5 if self.pixels >= 11 else 9.0
         short_labels = self._panel._short_labels
         ratio_need = max([fm_h.horizontalAdvance('Ratio')] + [fm_l.horizontalAdvance(s) for s in short_labels], default=42) + marker_pad + 3.0
-        mean_vals = [r[1] for r in self.rows]
-        se2_vals = [r[2] for r in self.rows]
-        n_vals = [r[3] for r in self.rows]
-        mean_need = max([fm_h.horizontalAdvance('Mean')] + [fm_n.horizontalAdvance(v) for v in mean_vals], default=44) + 6.0
-        se2_need = max([fm_h.horizontalAdvance('2SE')] + [fm_n.horizontalAdvance(v) for v in se2_vals], default=38) + 6.0
-        n_need = max([fm_h.horizontalAdvance('n')] + [fm_n.horizontalAdvance(v) for v in n_vals], default=20) + 5.0
+        mean_need, se2_need, n_need = self._panel._numeric_widths
 
         # Keep 2SE whenever all 4 columns fit cleanly without text overlap.
         min_4col = ratio_need + min(mean_need, 62.0 if self.pixels >= 11 else 56.0) + min(se2_need, 48.0 if self.pixels >= 11 else 44.0) + n_need
@@ -434,6 +434,11 @@ class _CorrelationSurface(QtWidgets.QWidget):
         self._matrix_row_w = row_w
         self._matrix_cell_x0 = pad_l + row_w
         self._matrix_cell_w = cell_w
+        pill_inset = 1.5 if cell_w >= 42.0 else 0.5
+        text_r_pad = 3.5 if cell_w >= 44.0 else (2.0 if cell_w >= 39.0 else 1.5)
+        text_l_pad = 1.0 if cell_w >= 39.0 else 0.0
+        text_w = cell_w - 2.0 * pill_inset - text_l_pad - text_r_pad
+        self._matrix_elide_numbers = text_w < fm_n.horizontalAdvance('+1.00')
         self._matrix_row_labels = [fm_l.elidedText(s, _ELIDE_RIGHT, row_avail) for s in row_labels]
         self._matrix_col_labels = [fm_h.elidedText(s, _ELIDE_MIDDLE, col_avail) for s in col_labels]
         self._matrix_grid_right = self._matrix_cell_x0 + k * cell_w
@@ -777,7 +782,9 @@ class _CorrelationSurface(QtWidgets.QWidget):
         elided_ratios = self._summary_elided_ratios
         marker_r = 2.5 if self.pixels >= 11 else 2.1
         marker_advance = 10.0 if self.pixels >= 11 else 8.5
-        fm_n = fonts.fm_numeric
+        number_text = self._summary_elided_numbers
+        if len(number_text) > 128:
+            number_text.clear()
         row_h = float(m.row_h)
 
         for r_idx in range(k):
@@ -822,7 +829,11 @@ class _CorrelationSurface(QtWidgets.QWidget):
                     p.setFont(fonts.numeric)
                     p.setPen(pal.faint if raw == '—' else (pal.muted if col_name in ('2SE', 'n') and not is_cur and not is_hov else pal.text))
                     tw = max(0.0, cw - 2.0)
-                    txt = fm_n.elidedText(raw, _ELIDE_RIGHT, int(tw)) if (len(raw) > 5 and cw < 74.0) else raw
+                    text_key = (raw, int(tw))
+                    txt = number_text.get(text_key)
+                    if txt is None:
+                        txt = fonts.fm_numeric.elidedText(raw, _ELIDE_RIGHT, text_key[1])
+                        number_text[text_key] = txt
                     p.drawText(QtCore.QRectF(cx, y, tw, row_h), _ALIGN_RIGHT, txt)
 
         if split is not None and 0 < split < k:
@@ -947,6 +958,8 @@ class _CorrelationSurface(QtWidgets.QWidget):
 
                 val_str = number(val)
                 p.setPen(pal.faint if (is_diag or val_str == '—') else pal.text)
+                if self._matrix_elide_numbers:
+                    val_str = fonts.fm_numeric.elidedText(val_str, _ELIDE_RIGHT, int(pill_w - text_l_pad - text_r_pad))
                 p.drawText(
                     QtCore.QRectF(px + text_l_pad, py, pill_w - text_l_pad - text_r_pad, pill_h),
                     _ALIGN_RIGHT,
@@ -981,6 +994,10 @@ class CorrelationPanel(QtWidgets.QWidget):
         self._compact_labels: list[str] = []
         self._labels_sig: tuple[str, ...] = ()
         self._layout_sig: tuple | None = None
+        self._analysis = None
+        self._shown_keys: tuple[str, ...] = ()
+        self._numeric_widths = (0.0, 0.0, 0.0)
+        self._numeric_measure_cache: dict[str, int] = {}
         self._strict_flags: list[bool] = []
         self._split_index: int | None = None
         self._has_mismatch: bool = False
@@ -1032,10 +1049,23 @@ class CorrelationPanel(QtWidgets.QWidget):
     def refresh(self, analysis) -> None:
         self.setVisible(analysis is not None and bool(analysis.ratio_keys))
         if analysis is None:
+            self._analysis = None
+            self._shown_keys = ()
+            self.summary._focus_row = None
+            self.matrix._focus_cell = None
+            self._clear_interaction()
             return
         data = analysis.correlation_matrix()
         keys = data['keys']
         shown = list(range(min(_MAX_SHOWN, len(keys))))
+        shown_keys = tuple(keys[i] for i in shown)
+        if analysis is not self._analysis or shown_keys != self._shown_keys:
+            self.summary._focus_row = None
+            self.matrix._focus_cell = None
+            self._clear_interaction()
+            self._numeric_widths = (0.0, 0.0, 0.0)
+        self._analysis = analysis
+        self._shown_keys = shown_keys
         group_keys = frozenset(analysis.group_keys)
         rows = []
         for i in shown:
@@ -1063,23 +1093,8 @@ class CorrelationPanel(QtWidgets.QWidget):
         old_mismatch = self._has_mismatch
         self._has_mismatch = bool(data['mismatch'].any()) if len(keys) else False
 
-        # Clamp any active hover/focus indices if shown count shrunk.
-        k = len(shown)
-        if self._hover_row is not None and self._hover_row >= k:
-            self._hover_row = None
-        if self._hover_col is not None and self._hover_col >= k:
-            self._hover_col = None
-        if self._hover_row is None and self._hover_col is None:
-            self._hover_source = None
-            self._hover_kind = None
-        if self.summary._focus_row is not None and self.summary._focus_row >= k:
-            self.summary._focus_row = k - 1 if k else None
-        if self.matrix._focus_cell is not None:
-            fr, fc = self.matrix._focus_cell
-            if fr >= k or fc >= k:
-                self.matrix._focus_cell = None
-
         self.summary.rows = rows
+        self._grow_numeric_widths(self._ensure_fonts())
         for widget in (self.summary, self.matrix):
             widget.data = data
             widget.shown = shown
@@ -1125,7 +1140,27 @@ class CorrelationPanel(QtWidgets.QWidget):
             or self._font_cache.base_key != base.key()
         ):
             self._font_cache = _build_fonts(base, self._pixels)
+            self._numeric_widths = (0.0, 0.0, 0.0)
+            self._numeric_measure_cache.clear()
+            self._grow_numeric_widths(self._font_cache)
         return self._font_cache
+
+    def _grow_numeric_widths(self, fonts: _FontSet) -> None:
+        """Retain width high-water marks until the analysis, keys or font changes."""
+        cache = self._numeric_measure_cache
+        if len(cache) > 256:
+            cache.clear()
+        needs = []
+        for i, header, padding in ((1, 'Mean', 6.0), (2, '2SE', 6.0), (3, 'n', 5.0)):
+            need = fonts.fm_header.horizontalAdvance(header)
+            for value in {row[i] for row in self.summary.rows}:
+                width = cache.get(value)
+                if width is None:
+                    width = fonts.fm_numeric.horizontalAdvance(value)
+                    cache[value] = width
+                need = max(need, width)
+            needs.append(need + padding)
+        self._numeric_widths = tuple(max(old, new) for old, new in zip(self._numeric_widths, needs))
 
     def _invalidate_caches(self) -> None:
         self._palette_cache = None
@@ -1186,8 +1221,9 @@ class CorrelationPanel(QtWidgets.QWidget):
     def _set_hover(self, source: str | None, kind: str | None, row: int | None, col: int | None) -> None:
         if (source, kind, row, col) == (self._hover_source, self._hover_kind, self._hover_row, self._hover_col):
             return
-        old_kind, old_row, old_col = self._hover_kind, self._hover_row, self._hover_col
+        _, old_kind, old_row, old_col = self._effective_target()
         self._hover_source, self._hover_kind, self._hover_row, self._hover_col = source, kind, row, col
+        _, kind, row, col = self._effective_target()
 
         # Repaint only the affected rows/columns and the single-line footer.
         sum_dirty = self.summary._dirty_region_for_highlight(old_kind, old_row, old_col)
@@ -1208,6 +1244,8 @@ class CorrelationPanel(QtWidgets.QWidget):
             self.update(self._footer_rect)
 
     def _on_focus_changed(self) -> None:
+        if not isValid(self):
+            return
         self.summary.update()
         self.matrix.update()
         if not self._footer_rect.isEmpty():
@@ -1292,10 +1330,13 @@ class CorrelationPanel(QtWidgets.QWidget):
         w = self.width()
         h = self.height()
         fonts = self._ensure_fonts()
-        sig = (w, h, self._pixels, fonts.base_key, self._labels_sig)
+        sig = (w, h, self._pixels, fonts.base_key, self._labels_sig,
+               self._numeric_widths, self._split_index)
         if self._layout_sig == sig:
             return
         self._layout_sig = sig
+        # Geometry may move under a stationary pointer; discard the entire target.
+        self._clear_interaction()
         m = self._metrics()
         # Outer card sits inset 1 px horizontally and 1 px vertically.
         inner_l = 1
@@ -1322,14 +1363,12 @@ class CorrelationPanel(QtWidgets.QWidget):
         # Measure Summary widths (4-col preferred, 3-col fallback without 2SE, capped max).
         marker_pad = 10.5 if self._pixels >= 11 else 9.0
         ratio_need = max([fm_h.horizontalAdvance('Ratio')] + [fm_l.horizontalAdvance(s) for s in short_labels], default=44) + marker_pad + 3.0
-        mean_need = max([fm_h.horizontalAdvance('Mean')] + [fm_n.horizontalAdvance(r[1]) for r in self.summary.rows], default=46) + 6.0
-        se2_need = max([fm_h.horizontalAdvance('2SE')] + [fm_n.horizontalAdvance(r[2]) for r in self.summary.rows], default=40) + 6.0
-        n_need = max([fm_h.horizontalAdvance('n')] + [fm_n.horizontalAdvance(r[3]) for r in self.summary.rows], default=22) + 5.0
+        mean_need, se2_need, n_need = self._numeric_widths
 
-        sum_pref_4 = int(math.ceil(ratio_need + mean_need + se2_need + n_need + 18.0))
-        sum_min_4 = int(math.ceil(ratio_need + min(mean_need, 62.0 if self._pixels >= 11 else 56.0) + min(se2_need, 48.0 if self._pixels >= 11 else 44.0) + n_need + 14.0))
-        sum_pref_3 = int(math.ceil(ratio_need + mean_need + n_need + 10.0))
-        sum_min_3 = int(math.ceil(ratio_need + min(mean_need, 52.0 if self._pixels >= 11 else 48.0) + n_need + 8.0))
+        sum_pref_4 = math.ceil(ratio_need + mean_need + se2_need + n_need + 18.0)
+        sum_min_4 = math.ceil(ratio_need + min(mean_need, 62.0 if self._pixels >= 11 else 56.0) + min(se2_need, 48.0 if self._pixels >= 11 else 44.0) + n_need + 14.0)
+        sum_pref_3 = math.ceil(ratio_need + mean_need + n_need + 10.0)
+        sum_min_3 = math.ceil(ratio_need + min(mean_need, 52.0 if self._pixels >= 11 else 48.0) + n_need + 8.0)
         sum_max = min(316 if self._pixels >= 11 else 288, sum_pref_4 + 28)
 
         # Measure Matrix widths (priority when width is tight!).
@@ -1338,9 +1377,9 @@ class CorrelationPanel(QtWidgets.QWidget):
         full_col_w = max((fm_h.horizontalAdvance(s) for s in short_labels), default=44) + 6.0
         min_num_w = fm_n.horizontalAdvance('+1.00') + 3.0
 
-        mat_ideal = int(math.ceil(full_row_w + k * max(full_col_w, 50.0 if self._pixels >= 11 else 45.0) + 16.0))
-        mat_compact_cols = int(math.ceil(full_row_w + k * (min_num_w + 2.0) + 14.0))
-        mat_min = int(math.ceil(compact_row_w + k * min_num_w + 8.0))
+        mat_ideal = math.ceil(full_row_w + k * max(full_col_w, 50.0 if self._pixels >= 11 else 45.0) + 16.0)
+        mat_compact_cols = math.ceil(full_row_w + k * (min_num_w + 2.0) + 14.0)
+        mat_min = math.ceil(compact_row_w + k * min_num_w + 8.0)
 
         # Allocate giving Matrix priority on narrow panels while keeping Summary calm and capped on wide panels.
         if avail >= sum_pref_4 + mat_ideal:
