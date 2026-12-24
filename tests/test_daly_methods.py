@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import hashlib
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -921,3 +922,57 @@ def test_existing_daly_results_match_head_bits(tmp_path, element, method, route,
     result = reprocess(path, replace(p, route=route, daly_dead_time_ns=tau))
     payload = result.values.tobytes()+result.time.tobytes()+result.block.tobytes()
     assert hashlib.sha256(payload).hexdigest() == digest
+
+
+@pytest.mark.parametrize("families", [(.00206, .002), (.00206,)])
+@pytest.mark.parametrize("route", ["raw", "workbook"])
+def test_window_applies_u_daly_dead_time_and_reopens_session(tmp_path, monkeypatch, qt_settings_folder, families, route):
+    """Two stored 18O/16O families leave no single r18; the window must still refresh and reopen."""
+    from PySide6 import QtCore
+    from rawtims_gui import main as gui, recovery
+    from rawtims_gui.studio.theme import build_application
+    app = build_application(["test"], theme_mode="light")
+    monkeypatch.setenv(recovery.CACHE_ENV, str(tmp_path/"cache"))
+    _, path, _, _, _ = daly_fixture(tmp_path, "U", blocks=2, families=families)
+    windows = []
+
+    def window():
+        w = gui.MainWindow(restore_geometry=False)
+        w.unsaved_prompt = lambda _name: "discard"
+        windows.append(w)
+        return w
+
+    def check(w):
+        a = w.analysis
+        assert a.run.reduction_parameters.daly_dead_time_ns == 34
+        assert a.run.provenance["oxide_recomputed"]
+        text = w.corrections_panel.oxide_status.text()
+        assert "Reprocessed from intensities" in text
+        for r18 in families:
+            assert f"{r18:g}" in text
+        return a.run.values.tobytes()
+
+    try:
+        w = window()
+        w.open_paths([path], synchronous=True)
+        panel = w.reduction_panel
+        deadline = time.monotonic()+30
+        while w.analysis not in w.reduction_controller.support and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.005)
+        assert w.reduction_controller.support[w.analysis][0]
+        panel.route.setCurrentIndex(panel.route.findData(route))
+        panel.dead_time.setText("34")
+        w.reduction_controller.apply(synchronous=True)
+        assert panel.status.text().startswith("Applied in"), panel.status.text()
+        values = check(w)
+        saved = w.save_session_as(tmp_path/"changed.json")
+        assert saved is not None
+        reopened = window()
+        reopened.open_session(saved, synchronous=True)
+        assert check(reopened) == values
+    finally:
+        for w in windows:
+            w.close()
+            w.deleteLater()
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
