@@ -265,7 +265,7 @@ the means. You can undo it. Ordinary contract and review-table exports require i
 
 ## Change reduction parameters
 
-Choose **Corrections → Reduction**. Expand **Edit parameters (staged)**. Select
+Choose **Corrections → Reduction**. Expand **Edit parameters**. Select
 **Raw acquisitions** only when the panel reports verified raw/workbook correspondence.
 Otherwise read the reason and use the labeled workbook approximation where supported.
 
@@ -404,7 +404,7 @@ Press **Apply**, then **Next**.
 
 ## Walkthrough: compare the changes
 
-Collapse **Edit parameters (staged)** and read the diff. Undo and Redo to compare.
+Collapse **Edit parameters** and read the diff. Undo and Redo to compare.
 The GUI compares the acquired workbook with raw reprocessing at 40 ns, using your
 unified selection. The means are:
 

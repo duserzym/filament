@@ -2,3 +2,7 @@
 - Added shared sign-in status with background saved-token checks and explicit offline/expired states. A rejected token is cleared through the normal sign-in policy; offline checks preserve it. Scientific processing and output formats are unchanged.
 - Kept the existing Database connection window for the account button; cancellation preserves sign-in state. Invalid saved servers open signed out, background rechecks keep the last status, and hung probes do not delay quitting.
 - Unified 40 px card headers and matching collapsed strips, retained the view switch at laptop sizes, and preserved U/Pb suffixes in shortened run titles. Import hides only run controls; Pb composition uses the same card framing.
+- Redrew the live ratio summary and measured correlation matrix as aligned, tinted tables. Click a ratio or a pair, or use the keyboard, to open its plot. Values are unchanged.
+- Reorganized the Reduction tab: grouped parameters with units, and a compact table of what changed. Copy and tooltips keep the full-precision values.
+- The walkthrough now unifies the imported selections before the dead-time change, and its reference values use that unified selection.
+- Made the filament mark in the workflow panel bigger.
