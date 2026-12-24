@@ -195,7 +195,7 @@ def test_box_motion_is_coalesced(window, monkeypatch):
 
 
 def test_legacy_per_ratio_rule_preview_apply_and_union(window):
-    from rawtims.fractions import FractionError, require_shared_selection
+    from rawtims.fractions import require_shared_selection
     w = window
     a = w.analysis
     key = a.group_keys[0]
@@ -271,6 +271,18 @@ def test_project_warning_and_real_apply_roundtrip(window,tmp_path):
     w.reduction_panel.dead_time.setText('40')
     w.reduction_controller.apply()
     until(lambda: not w._workers)
+    assert a.frozen
+    assert a.run.reduction_parameters.daly_dead_time_ns==36.3
+    assert 'Frozen legacy reduction' in w.reduction_panel.status.text()
+    np.testing.assert_array_equal(a.included,mask)
+    parent=a.reduction_version
+    migration=w.use_union_of_rejections()
+    assert migration['op']=='unify_selection'
+    assert not a.frozen and a.group_consistent() and a.parent_reduction==parent
+    mask=a.included.copy()
+    w.reduction_panel.dead_time.setText('40')
+    w.reduction_controller.apply()
+    until(lambda: not w._workers)
     assert a.run.reduction_parameters.daly_dead_time_ns==40,w.reduction_panel.status.text()
     np.testing.assert_array_equal(a.included,mask)
     assert '36.3 → 40' in w.reduction_panel.diff.text()
@@ -315,3 +327,128 @@ def test_scripted_walkthrough_reaches_send_without_launching(window, tmp_path, m
     assert '36.3 → 40' in w.reduction_panel.diff.text()
     assert w.inspector_tabs.tabText(w.inspector_tabs.currentIndex()) == 'Export'
     assert w.walkthrough.step == 5
+
+
+@pytest.mark.slow
+def test_interactive_walkthrough_unifies_before_apply_and_export(window, monkeypatch):
+    from rawtims_gui import correlations
+
+    if not drive_path().is_dir():
+        pytest.skip('Boise examples unavailable')
+    w = window
+    w.unsaved_prompt = lambda _name: 'discard'
+    assert w.walkthrough.start(folder=drive_path(), synchronous=True)
+    until(lambda: not w._workers)
+    fraction = w.workspace.fractions[0]
+    analyses = (fraction.pb, fraction.u)
+    parents = [a.reduction_version for a in analyses]
+    masks = [a.included.copy() for a in analyses]
+    assert all(a.frozen for a in analyses)
+    w.walkthrough.next.click()
+    assert w.walkthrough.step == 1
+    assert 'frozen' in w.walkthrough.label.text()
+    assert w.walkthrough.shared.isVisibleTo(w)
+
+    previews = []
+    real_dialog = correlations.unify_dialog
+
+    def confirm(parent, analysis):
+        dialog = real_dialog(parent, analysis)
+        assert 'Before → after' in dialog.findChild(QtWidgets.QPlainTextEdit).toPlainText()
+        previews.append(analysis)
+        # Cancel U once: Pb may migrate, but Next must still refuse.
+        if len(previews) == 2:
+            QtCore.QTimer.singleShot(0, dialog.reject)
+        else:
+            button = next(b for b in dialog.findChildren(QtWidgets.QPushButton)
+                          if b.text() == 'Create unified version')
+            QtCore.QTimer.singleShot(0, button.click)
+        return dialog
+
+    monkeypatch.setattr(correlations, 'unify_dialog', confirm)
+    w.walkthrough.shared.click()
+    assert not fraction.pb.frozen and fraction.u.frozen
+    np.testing.assert_array_equal(fraction.u.included, masks[1])
+    w.walkthrough.next.click()
+    assert w.walkthrough.step == 1
+    w.walkthrough.shared.click()
+    assert previews == [fraction.pb, fraction.u, fraction.u]
+    for a, parent in zip(analyses, parents):
+        assert not a.frozen and a.parent_reduction == parent
+        assert a.reduction_version != parent
+        assert a.history[-1]['op'] == 'unify_selection'
+    w.walkthrough.next.click()
+    assert w.walkthrough.step == 2 and w.analysis is fraction.pb
+    w.walkthrough.next.click()
+    assert w.walkthrough.step == 2
+    assert 'Apply' in w.walkthrough.label.text()
+    w.reduction_panel.route.setCurrentIndex(1)
+    w.reduction_panel.dead_time.setText('40')
+    w.reduction_panel.apply_button.click()
+    until(lambda: not w._workers)
+    assert fraction.pb.run.reduction_parameters.daly_dead_time_ns == 40, w.reduction_panel.status.text()
+    assert fraction.pb.run.reduction_parameters.route == 'raw'
+    assert fraction.u.run.reduction_parameters.daly_dead_time_ns != 40
+    assert [op['op'] for op in fraction.pb.history[-2:]] == ['unify_selection', 'set_reduction_parameters']
+    w.walkthrough.next.click()
+    assert w.walkthrough.step == 3
+    w.walkthrough.next.click()
+    assert w.walkthrough.step == 4
+    assert w.inspector_tabs.tabText(w.inspector_tabs.currentIndex()) == 'Export'
+    assert not w.walkthrough.shared.isVisibleTo(w)
+
+
+def test_scripted_walkthrough_stops_when_apply_is_refused(window, monkeypatch):
+    if not drive_path().is_dir():
+        pytest.skip('Boise examples unavailable')
+    w = window
+    w.unsaved_prompt = lambda _name: 'discard'
+    monkeypatch.setattr(w.reduction_controller, 'apply', lambda **kwargs: None)
+    with pytest.raises(RuntimeError, match='Walkthrough Apply failed:'):
+        w.walkthrough.start(folder=drive_path(), step=5, synchronous=True)
+    assert w.walkthrough.step != 5
+    assert w.analysis.run.reduction_parameters.daly_dead_time_ns != 40
+
+
+@pytest.mark.parametrize('frozen', [False, True])
+def test_synthetic_walkthrough_migrates_only_when_needed(window, tmp_path, monkeypatch, frozen):
+    import xlrd
+
+    from rawtims import analysis
+    from rawtims.readers import open_run
+    from scripts.make_raw_fixture import synthetic_raw, write_synthetic_workbook
+    from scripts.make_synthetic_fixtures import write_xls
+
+    folder, params = synthetic_raw(tmp_path, cycles=8 if frozen else 5)
+    workbook = write_synthetic_workbook(folder, params)
+    if frozen:
+        # Add invented rows on disk so migration still leaves >= 3 cycles.
+        book = xlrd.open_workbook(workbook)
+        sheets = [(s.name, {(r, c): s.cell_value(r, c)
+                            for r in range(s.nrows) for c in range(s.ncols)
+                            if s.cell_type(r, c) != xlrd.XL_CELL_EMPTY}) for s in book.sheets()]
+        book.release_resources()
+        cycle = dict(sheets)['CYCLE']
+        for (r, c), value in list(cycle.items()):
+            if 16 <= r <= 18:
+                cycle[r+3, c] = value+3 if c <= 1 else value
+        dict(sheets)['CTRL'][1, 1] = 6
+        write_xls(workbook, sheets)
+    prepared = analysis.Analysis(open_run(folder))
+    if frozen:
+        key = prepared.group_keys[0]
+        prepared = analysis.replay(prepared.run, [
+            {'op': 'toggle_cycles', 'cycles': [0], 'keys': [key],
+             'include': False, 'changed': [[0, key]]},
+        ])
+    parent = prepared.reduction_version
+    assert prepared.frozen == frozen
+    monkeypatch.setattr(analysis, 'Analysis', lambda run: prepared)
+    assert window.walkthrough.start_fixture(folder)
+    a = window.analysis
+    assert not a.frozen
+    assert a.run.reduction_parameters.daly_dead_time_ns == 40
+    migrations = [op for op in a.history if op['op'] == 'unify_selection']
+    assert len(migrations) == int(frozen)
+    if frozen:
+        assert a.parent_reduction == parent

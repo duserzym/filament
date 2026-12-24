@@ -9,10 +9,10 @@ from rawtims_gui.workspace import Workspace
 
 NAMES = ('KD33_z1_Pb.trip', 'KD33_z1_U_partial.trip')
 STEPS = {
-    1: 'Review KD33 z1 Pb + U. Exact Tripoli per-ratio rejections are restored as undoable history.',
+    1: 'Review KD33 z1 Pb + U. Choose “Unify Pb and U selection…” and confirm each preview to create editable versions.',
     2: 'In Corrections › Reduction, use the raw route, change Pb Daly dead time from 36.3 to 40 ns, then Apply. U stays as acquired.',
     3: 'Inspect the parameter and ratio diff. Undo/Redo restores both values and parameters. Next: export.',
-    4: 'Export needs shared cycles. Choose “Use shared cycles for export” for both runs, then save CSV or XLSX.',
+    4: 'Review the Export preview with the unified selections, then save CSV or XLSX.',
     5: 'Send to IDTIMS_UPbRPy saves a contract CSV and opens the age app when configured. Date calculations happen there.',
 }
 REFERENCE = ('Legacy-mask reference dates (Ma), from the separate age engine: '
@@ -44,7 +44,7 @@ class Walkthrough(QtCore.QObject):
         row = QtWidgets.QHBoxLayout()
         self.back = QtWidgets.QPushButton('Back')
         self.next = QtWidgets.QPushButton('Next')
-        self.shared = QtWidgets.QPushButton('Use shared cycles for export')
+        self.shared = QtWidgets.QPushButton('Unify Pb and U selection…')
         self.close = QtWidgets.QPushButton('Close walkthrough')
         for button in (self.back, self.next, self.shared, self.close):
             row.addWidget(button)
@@ -92,8 +92,9 @@ class Walkthrough(QtCore.QObject):
         return True
 
     def set_step(self, step, *, scripted=False):
-        self.step = step
         w = self.window
+        if scripted and step >= 2 and not self.use_shared(scripted=True):
+            raise RuntimeError('Walkthrough requires Unify selection before Apply.')
         if step <= 3 or scripted:
             fraction = w.workspace.fractions[0]
             if w.analysis is not fraction.pb:
@@ -119,28 +120,50 @@ class Walkthrough(QtCore.QObject):
             else:
                 w.reduction_controller.probed(a, (True, 'Decoded and verified raw/workbook correspondence.'))
                 w.reduction_panel.route.setCurrentIndex(1)
+            expected = w.reduction_panel.parameters()
             w.reduction_controller.apply(synchronous=True)
+            if a.run.reduction_parameters != expected:
+                raise RuntimeError('Walkthrough Apply failed: ' + w.reduction_panel.status.text())
         if step >= 4:
             w.set_workflow_step('Export')
-        if scripted and step >= 5:
-            self.use_shared()
+        self.step = step
         self.label.setText(f'Walkthrough {step}/5 · {STEPS[step]}' if not self.synthetic else
                            f'SYNTHETIC walkthrough {step}/5 · Workbook dead-time demonstration (40 ns); invented signals, no KD33 reference dates.')
         self.label.setToolTip('Invented fixture; no reference dates.' if self.synthetic else REFERENCE)
-        self.shared.setVisible(step == 4)
+        self.shared.setVisible(step == 1)
         self.back.setEnabled(step > 1)
         self.next.setEnabled(step < 5)
         self.bar.show()
 
     def advance(self):
+        if any(a.frozen for a in self.window.workspace.analyses()):
+            self.label.setText('Choose “Unify Pb and U selection…” and confirm each preview before continuing. A run is still frozen.')
+            self.shared.show()
+            return
         if self.step == 2 and self.window.workspace.fractions[0].pb.run.reduction_parameters.daly_dead_time_ns != 40:
             self.label.setText('Set the Pb Daly dead time to 40 ns and press Apply before continuing.')
             return
         self.set_step(min(5, self.step+1))
 
-    def use_shared(self):
-        for a in self.window.workspace.analyses():
-            if a.legacy_pending or not a.group_consistent():
-                a.use_union_of_rejections()
-        self.window._after_edit()
-        self.label.setText('Shared cycles adopted in Pb and U (undoable per run). Save contract CSV or XLSX, then Next to Send. ' + REFERENCE)
+    def use_shared(self, *, scripted=False):
+        w = self.window
+        try:
+            for fraction in w.workspace.fractions:
+                for element, a in (('Pb', fraction.pb), ('U', fraction.u)):
+                    if a is None or not a.frozen:
+                        continue
+                    w.select_run(fraction, element)
+                    if scripted:
+                        # Scripted starts explicitly accept the same preview and
+                        # migration; never edit the frozen parent in place.
+                        a.unify_preview()
+                        w.use_union_of_rejections()
+                    else:
+                        w.preview_unify_selection()
+                    if a.frozen:
+                        self.label.setText('Selection is still frozen. Confirm Unify selection for Pb and U before continuing.')
+                        return False
+        finally:
+            w.select_run(w.workspace.fractions[0], 'Pb')
+        self.label.setText('Pb and U selections are ready. Next: change Pb dead time to 40 ns and Apply.')
+        return True

@@ -79,8 +79,8 @@ and change the analysis only on release. Run/fraction pickers use natural orderi
 Help offers the five-step KD33 z1 dead-time walkthrough. The examples folder is a
 setting (Help → Choose walkthrough examples folder); missing data disables the
 walkthrough with an explanation. Screenshots can use `--walkthrough-step 1..5
---export png PATH` with `QT_QPA_PLATFORM=offscreen`. Headless step 5 adopts shared
-cycles as the preceding export step requires, and never launches the age app.
+--export png PATH` with `QT_QPA_PLATFORM=offscreen`. Headless steps 2 to 5 unify
+the Pb and U selections before Apply, as step 1 requires, and never launch the age app.
 
 Export adds XLSX (Fractions, Cycles with include flags, Provenance), three CSV
 tables, and Send to IDTIMS_UPbRPy. The send command is an argv list, accepts `~`,

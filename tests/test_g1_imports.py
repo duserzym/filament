@@ -30,12 +30,26 @@ def test_project_masks_history_undo_and_exact_source():
     a = open_project(folder / 'KD33_z1_Pb.trip')
     assert a.legacy_pending and not a.group_consistent()
     assert all(op['label'].startswith('Imported from Tripoli project KD33_z1_Pb.trip') for op in a.history)
+    assert a.history[-1]['keys']
     before = a.included.copy()
-    op = a.undo()
-    assert np.count_nonzero(a.included) > np.count_nonzero(before)
-    a.redo()
+    history = a.history
+    parent = a.reduction_version
+    with pytest.raises(ValueError, match='Frozen legacy reduction.*Unify selection'):
+        a.undo()
     np.testing.assert_array_equal(a.included, before)
-    assert op['keys']
+    assert a.history == history
+    migration = a.unify_selection()
+    unified = a.included.copy()
+    assert not a.frozen and a.group_consistent()
+    assert a.parent_reduction == parent and a.reduction_version != parent
+    op = a.undo()
+    assert op == migration
+    assert a.frozen and a.reduction_version == parent
+    assert np.count_nonzero(a.included) > np.count_nonzero(unified)
+    np.testing.assert_array_equal(a.included, before)
+    a.redo()
+    assert not a.frozen and a.parent_reduction == parent
+    np.testing.assert_array_equal(a.included, unified)
     with pytest.raises(MissingProjectSource, match='B1609_F12_GA9683326 z3 Pb-56377.xls'):
         open_project(folder / 'KG5_z7_Pb.trip')
     with pytest.raises(ValueError, match='Expected source workbook'):
