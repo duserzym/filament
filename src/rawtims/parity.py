@@ -19,11 +19,11 @@ import numpy as np
 
 from rawtims.analysis import Analysis, AnalysisSettings, replay
 from rawtims.branding import APP_NAME
-from rawtims.model import Run
+from rawtims.model import Function, Run
 from rawtims.oxide import correct
 from rawtims.readers import UnsupportedFile, open_run
 from rawtims.readers._xls import open_xls
-from rawtims.readers.functions import build_functions
+from rawtims.readers.functions import build_functions, classify
 from rawtims.readers.ionvantage import IonVantageError
 from rawtims.readers.trip import MAX_BYTES, TripProject, read_trip
 from rawtims.stats import describe
@@ -43,6 +43,8 @@ DEFAULT_DRIVE = _drive_default('Research/Lab_visits/2026_Boise/Example_Isoprobe_
 DEFAULT_SHEETS = _drive_default('Grenville_TIMS/Egypt', f'~/Data/{APP_NAME}/reference-sheets')
 MEAN_RTOL = 2e-12
 CYCLE_RTOL = 2e-13
+_ALPHA_ZERO_NOTE = ('Alpha: Tripoli stored zero for negative source diagnostics; the rejection sign '
+                    'is unavailable for those cycles. Source Alpha values and saved masks are retained.')
 # Named evidence exceptions are content pinned. A new project cannot inherit one
 # just because its filename happens to match a known acquisition.
 KNOWN_EXCEPTIONS: dict[str, str] = {
@@ -298,6 +300,20 @@ def _view(run: Run, project: TripProject) -> Run:
                    time=np.pad(run.time, (0, n - run.n_cycles), constant_values=np.nan))
 
 
+def _zeroed_source_alpha(function: Function, project_values, source_values) -> np.ndarray:
+    """Only the Alpha diagnostic loses negative values to Tripoli's sign encoding.
+
+    Check both the reader's function classification and the exact diagnostic
+    name: an isotope ratio mentioning Alpha must never inherit this exception.
+    This mask is for value comparison only, never cycle inclusion or reduction.
+    """
+    if (function.name.strip().casefold() == 'alpha' and function.kind == 'other'
+            and classify(function.name)['kind'] == 'other'
+            and not function.metadata.get('oxide_corrected')):
+        return np.isfinite(source_values) & (source_values < 0) & (project_values == 0)
+    return np.zeros(source_values.shape, dtype=bool)
+
+
 def replay_project(run: Run, project: TripProject, *, workbook: bool = False) -> Analysis:
     """Restore exact legacy per-ratio masks via public, strict history replay.
 
@@ -320,9 +336,15 @@ def replay_project(run: Run, project: TripProject, *, workbook: bool = False) ->
             values = np.abs(r.values)
             if len(values) < run.n_cycles or np.any(values[run.n_cycles:] != 0):
                 raise ValueError("project/workbook row correspondence differs")
-            if not np.allclose(values[:run.n_cycles], run.column(r.name), rtol=CYCLE_RTOL, atol=0):
+            source = run.column(r.name)
+            zeroed_alpha = _zeroed_source_alpha(run.function(r.name), values[:run.n_cycles], source)
+            if not np.all(np.isclose(values[:run.n_cycles], source, rtol=CYCLE_RTOL, atol=0) | zeroed_alpha):
                 raise ValueError(f"project/source values differ: {r.name}; locate the exact source acquisition")
     label = f"Imported from Tripoli project {project.path.name}"
+    if any(len(r.values) >= run.n_cycles and
+           np.any(_zeroed_source_alpha(run.function(key), r.values[:run.n_cycles], run.column(key)))
+           for r, key in pairs):
+        label += '. ' + _ALPHA_ZERO_NOTE
     for op in history:
         op["label"] = label
     for r, key in pairs:
@@ -451,7 +473,10 @@ def compare_project(project, digest, folder, runs, refs, parse_seconds=0.0, *, s
             for i, ratio in enumerate(project.ratios):
                 values = view.values[:, i]
                 ref = np.abs(ratio.values)
-                delta = float(np.max(np.abs(values - ref)))
+                zeroed_alpha = _zeroed_source_alpha(view.functions[i], ref, values)
+                delta = float(np.max(np.abs(values - ref)[~zeroed_alpha], initial=0.0))
+                if np.any(zeroed_alpha) and _ALPHA_ZERO_NOTE not in result.notes:
+                    result.notes.append(_ALPHA_ZERO_NOTE)
                 scale = float(np.max(ref))
                 result.checks.append(Check(f'{ratio.name}: cycle max absolute difference', 0.0, delta, CYCLE_RTOL * scale,
                                            'oxide correction (decimal versus float64)' if 'OxideCor:' in ratio.name else 'reader bug' if delta else ''))
@@ -477,10 +502,16 @@ def compare_project(project, digest, folder, runs, refs, parse_seconds=0.0, *, s
             stat = describe(values, ratio.accepted)
         else:
             stat = result.analysis.stats(result.analysis.keys[i])
+        # Compare serialized missing/rejected counts in Tripoli's representation;
+        # the Analysis still retains the source diagnostic and its validity mask.
+        missing = values == 0
+        if result.analysis is not None:
+            missing = missing | _zeroed_source_alpha(result.analysis.functions[i], ratio.values, values)
+        n_missing = int(np.count_nonzero(missing))
         actual = {'mean': stat.mean, 'sd': stat.sd, 'se': stat.se, 'se_pct': stat.se_pct,
                   'n_used': stat.n_used, 'n_total': len(values),
-                  'n_missing': int(np.count_nonzero(values == 0)),
-                  'n_rejected': len(values) - stat.n_used - int(np.count_nonzero(values == 0))}
+                  'n_missing': n_missing,
+                  'n_rejected': len(values) - stat.n_used - n_missing}
         for metric, got in actual.items():
             _add(result, f'{ratio.name}: reconstructed accepted {metric}', ref_stats[metric], got,
                  metric, ratio.values[ratio.accepted], strict=strict)
@@ -637,6 +668,7 @@ def render_report(audit: ParityResult) -> str:
              '## Tolerances', '',
              ('These tolerances apply to all non-clipboard checks in both modes; strict mode changes only pasted clipboard comparison. '
              'Raw cycle comparisons use maximum absolute difference ≤ 2e-13 × maximum magnitude; ordinary source columns match exactly, while Decimal oxide arithmetic can round differently from float64. '
+             'Only the per-cycle Alpha diagnostic may match a finite negative source value to a saved zero; audit missing counts use that saved representation. Source values and selection masks are unchanged. '
              'Means use 2e-12 relative tolerance, counts are exact. SD/SE/%SE additionally allow the standard naive-summation error bound: '
              '8 γ_n (mean(x²)+mean(x)²)/sample_variance relative, with γ_n=n ε/(1−n ε), ε=float64 epsilon. '
              'This accounts for cancellation in legacy (Σx²−(Σx)²/n)/(n−1); the engine retains stable centered variance. '

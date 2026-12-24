@@ -457,7 +457,77 @@ def _stylesheet(theme: ThemeSpec) -> str:
     QSplitter::handle {{ background: transparent; border: none; border-radius: 3px; }}
     QSplitter::handle:hover {{ background: {theme.accent_soft}; }}
     #StageSegmentBar {{ background: {theme.input_bg}; border: 1px solid {theme.input_border}; border-radius: 7px; }}
-    QToolButton[segmentChild="true"]:checked {{ color: {theme.accent}; }}
+    QToolButton[segmentChild="true"] {{ color: {theme.muted}; font-weight: 500; }}
+    QToolButton[segmentChild="true"]:hover {{ color: {theme.text}; }}
+    QToolButton[segmentChild="true"]:checked {{ color: {theme.accent}; font-weight: 600; }}
+    #AccountButton, QToolButton[headerIcon="true"] {{
+        background: transparent; border: none; padding: 0; margin: 0; min-width: 0; min-height: 0;
+    }}
+    #AccountButton:hover, #AccountButton:pressed, #AccountButton:checked, #AccountButton:focus, #AccountButton:disabled,
+    QToolButton[headerIcon="true"]:hover, QToolButton[headerIcon="true"]:pressed,
+    QToolButton[headerIcon="true"]:checked, QToolButton[headerIcon="true"]:focus,
+    QToolButton[headerIcon="true"]:disabled {{ background: transparent; border: none; }}
+    #CentreCardHeader, #InspectorCardHeader, #PbCompositionHeader,
+    QFrame[cardHeader="true"], QWidget[cardHeader="true"] {{
+        background: transparent; border: none; border-bottom: 1px solid {theme.input_border};
+    }}
+    #ReviewToolbar {{ background: transparent; border: none; }}
+    #ReviewToolbar QToolButton[headerMenu="true"], QToolButton[headerMenu="true"] {{
+        background: transparent; border: 1px solid transparent; border-radius: 7px;
+        color: {theme.text}; font-weight: 500; padding: 0 18px 0 8px; min-width: 0; min-height: 0;
+    }}
+    #ReviewToolbar QToolButton[headerMenu="true"]:hover, QToolButton[headerMenu="true"]:hover {{
+        background: {theme.row_hover}; border-color: {theme.input_border};
+    }}
+    #ReviewToolbar QToolButton[headerMenu="true"]:pressed, QToolButton[headerMenu="true"]:pressed {{
+        background: {theme.accent_soft}; border-color: {theme.accent};
+    }}
+    #ReviewToolbar QToolButton[headerMenu="true"]:focus, QToolButton[headerMenu="true"]:focus {{
+        border-color: {theme.accent};
+    }}
+    #RunPicker, QComboBox[cardTitlePicker="true"] {{
+        background: transparent; border: 1px solid transparent; border-radius: 7px;
+        color: {theme.text}; font-size: 13px; font-weight: 600;
+        padding: 2px 24px 2px 8px; min-height: 0;
+    }}
+    #RunPicker:hover, QComboBox[cardTitlePicker="true"]:hover {{
+        background: {theme.row_hover}; border-color: {theme.input_border};
+    }}
+    #RunPicker:focus, QComboBox[cardTitlePicker="true"]:focus {{
+        background: {theme.input_bg}; border-color: {theme.accent};
+    }}
+    #CheckUpdatesButton {{
+        background: transparent; border: 1px solid {theme.input_border}; border-radius: 7px;
+        color: {theme.muted}; font-size: 11px; font-weight: 500; padding: 0; min-width: 0; min-height: 0;
+    }}
+    #CheckUpdatesButton:hover {{ background: {theme.row_hover}; border-color: {theme.accent}; color: {theme.text}; }}
+    #CheckUpdatesButton:pressed {{ background: {theme.accent_soft}; border-color: {theme.accent}; }}
+    #CheckUpdatesButton:focus {{ border-color: {theme.accent}; }}
+    #RailCollapseButton, QPushButton[quietCollapse="true"], QToolButton[quietCollapse="true"] {{
+        background: transparent; border: 1px solid transparent; border-radius: 7px;
+        padding: 5px 8px; min-width: 0; min-height: 0;
+        color: {theme.muted}; font-size: 12px; font-weight: 500; text-align: left;
+    }}
+    #RailCollapseButton:hover, QPushButton[quietCollapse="true"]:hover, QToolButton[quietCollapse="true"]:hover {{
+        background: {theme.row_hover}; color: {theme.text};
+    }}
+    #RailCollapseButton:pressed, QPushButton[quietCollapse="true"]:pressed, QToolButton[quietCollapse="true"]:pressed {{
+        background: {theme.accent_soft}; color: {theme.accent};
+    }}
+    #RailCollapseButton:focus, QPushButton[quietCollapse="true"]:focus, QToolButton[quietCollapse="true"]:focus {{
+        border-color: {theme.accent};
+    }}
+    #RailCollapsedStrip, #InspectorCollapsedStrip, QFrame[collapsedStrip="true"] {{
+        background: {theme.glass}; border: 1px solid {theme.input_border}; border-radius: 10px;
+    }}
+    QToolButton[collapsedTab="true"] {{
+        background: transparent; border: 1px solid transparent; border-radius: 6px;
+        padding: 4px 0; min-width: 0; min-height: 0;
+        color: {theme.muted}; font-size: 11px; font-weight: 600;
+    }}
+    QToolButton[collapsedTab="true"]:hover {{ background: {theme.row_hover}; color: {theme.text}; }}
+    QToolButton[collapsedTab="true"]:checked {{ background: {theme.accent_soft}; color: {theme.accent}; }}
+    QToolButton[collapsedTab="true"]:focus {{ border-color: {theme.accent}; }}
     #SaveContract {{ background: {theme.accent}; color: {theme.on_accent}; border-color: {theme.accent}; }}
     #SaveContract:hover {{ background: {theme.accent_strong}; }}
     #SaveContract:disabled {{ background: {theme.surface_soft}; color: {theme.faint}; border-color: {theme.input_border}; }}
