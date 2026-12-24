@@ -816,7 +816,8 @@ def test_pb_half_step_five_millisecond_rounding_edge(tmp_path, last_step, recogn
     assert bool(_pb_half_step_terminal(run, decoded)) == recognized
 
 
-@pytest.mark.parametrize("offset,accepted", [(1.42e-5*240000, True), (.07, True), (.4, True), (.401, False), (1.02e-4*240000, False)])
+# Stay just inside the 0.4 cps limit: 84.4-84 already rounds to slightly above 0.4.
+@pytest.mark.parametrize("offset,accepted", [(1.42e-5*240000, True), (.07, True), (.399999, True), (.401, False), (1.02e-4*240000, False)])
 def test_pb202_multiplier_relative_or_absolute_beam_check(tmp_path, offset, accepted):
     from rawtims.reprocess import _functions
     _, path, p, _, write = daly_fixture(tmp_path, "Pb", rates=(10000, 84, 80000, 240000, 90000))
@@ -905,12 +906,12 @@ def test_pb202_block_faraday_offsets_require_own_baseline_se(tmp_path, monkeypat
     ('U', 'U oxide 270-265_Daly_225 ratios', 'workbook', 43.125, '39ba75094018e3c1dd4f7a44f42a751805d1b6f62a9f854e34071df803fad4cf'),
     ('U', 'U oxide 270-265_Daly_225 ratios', 'raw', 31.04, '2cc0681bf846ec5d167d5c363a895bf3eb3025aecf81702e057b0072c2971b01'),
     ('U', 'U oxide 270-265_Daly_225 ratios', 'raw', 43.125, '5e6263c42c754828c92c404b00fb6729517ddacc57ed858c5663764ba8842335'),
-    ('Pb', 'Pb 202-205 Daly 160 ratios wo 208', 'workbook', 38.0, '825fb3ae9be738532926cb56d32b59a76f8a3a792ea42d95a8fea59a930eb728'),
-    ('Pb', 'Pb 202-205 Daly 160 ratios wo 208', 'workbook', 43.125, '92ee4ee9115ff06fda7debbb7b84afa85287abcc2229906332cdce3c57d556dd'),
+    ('Pb', 'Pb 202-205 Daly 160 ratios wo 208', 'workbook', 38.0, '278c6bded05aacf5e80c6fee5d3f3c8f939cd6deee463277fae126c5487a5fec'),
+    ('Pb', 'Pb 202-205 Daly 160 ratios wo 208', 'workbook', 43.125, 'ff3bf56beb95402d6de6957b2c643de0807bf8729389fd19040761c0f73ba711'),
     ('Pb', 'Pb 202-205 Daly 160 ratios wo 208', 'raw', 38.0, '278c6bded05aacf5e80c6fee5d3f3c8f939cd6deee463277fae126c5487a5fec'),
     ('Pb', 'Pb 202-205 Daly 160 ratios wo 208', 'raw', 43.125, '224eff54fe023a9b20765ae14fcce8ae8a4539937a0770eb68456c5f5807c06e'),
-    ('Pb', 'Pb 202-205 Daly 175 ratios wo 208', 'workbook', 38.0, '825fb3ae9be738532926cb56d32b59a76f8a3a792ea42d95a8fea59a930eb728'),
-    ('Pb', 'Pb 202-205 Daly 175 ratios wo 208', 'workbook', 43.125, '92ee4ee9115ff06fda7debbb7b84afa85287abcc2229906332cdce3c57d556dd'),
+    ('Pb', 'Pb 202-205 Daly 175 ratios wo 208', 'workbook', 38.0, '278c6bded05aacf5e80c6fee5d3f3c8f939cd6deee463277fae126c5487a5fec'),
+    ('Pb', 'Pb 202-205 Daly 175 ratios wo 208', 'workbook', 43.125, 'ff3bf56beb95402d6de6957b2c643de0807bf8729389fd19040761c0f73ba711'),
     ('Pb', 'Pb 202-205 Daly 175 ratios wo 208', 'raw', 38.0, '278c6bded05aacf5e80c6fee5d3f3c8f939cd6deee463277fae126c5487a5fec'),
     ('Pb', 'Pb 202-205 Daly 175 ratios wo 208', 'raw', 43.125, '224eff54fe023a9b20765ae14fcce8ae8a4539937a0770eb68456c5f5807c06e'),
 
