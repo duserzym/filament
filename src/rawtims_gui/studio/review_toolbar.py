@@ -21,12 +21,14 @@ class ReviewToolbar(QtWidgets.QWidget):
         self._order = []
         self.overflow = QtWidgets.QToolButton()
         self.overflow.setText("⋯")
-        self.overflow.setFixedHeight(26)
+        self.overflow.setFixedSize(28, 28)
         self.overflow.setToolTip("More plot controls")
         self.overflow.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu = QtWidgets.QMenu(self.overflow)
         self.overflow.setMenu(self.menu)
         self._style_button(self.overflow)
+        self.overflow.setProperty("headerIcon", True)
+        self.overflow.setProperty("headerMenu", False)
         self.row.addWidget(self.overflow)
         self.overflow.hide()
         self._busy = False
@@ -50,7 +52,7 @@ class ReviewToolbar(QtWidgets.QWidget):
 
     def add_control(self, widget, title, priority=0):
         if isinstance(widget, QtWidgets.QComboBox):
-            widget.setFixedHeight(26)
+            widget.setFixedHeight(28)
         popup = self.menu.addMenu(title)
         content = QtWidgets.QWidget()
         box = QtWidgets.QVBoxLayout(content)
@@ -63,14 +65,14 @@ class ReviewToolbar(QtWidgets.QWidget):
                        widget.findChildren(QtWidgets.QToolButton)):
             if not isinstance(button, HeaderIconButton):
                 self._style_button(button)
-                button.setFixedHeight(26)
+                button.setFixedHeight(24 if button.property("headerSegment") else 28)
         self.row.insertWidget(self.row.count()-1, widget)
         self._order.append(widget)
         self.entries.append((widget, popup, content, priority))
         widget.installEventFilter(self)
 
     def add_stretch(self):
-        self.row.insertStretch(self.row.count()-1, 1)
+        self.row.insertStretch(self.row.count()-1, 0)
         self._order.append(None)
 
     def eventFilter(self, watched, event):
@@ -97,23 +99,32 @@ class ReviewToolbar(QtWidgets.QWidget):
         try:
             for w, menu, box, _ in self.entries:
                 if w.property("toolbarAvailable") is False:
+                    w.hide()
                     menu.menuAction().setVisible(False)
             active = [(w, menu, box, priority) for w, menu, box, priority in self.entries
                       if w.property("toolbarAvailable") is not False
                       and (not w.isHidden() or menu.menuAction().isVisible())]
             widths = {w: w.sizeHint().expandedTo(w.minimumSizeHint()).expandedTo(w.minimumSize())
                       .boundedTo(w.maximumSize()).width() + self.row.spacing() for w, *_ in active}
+            flexible = [w for w, *_ in active if w.property('flexibleTitle')]
+            for w in flexible:
+                widths[w] = w.minimumWidth() + self.row.spacing()
             total = sum(widths.values()) + self._divider_width - self.row.spacing()
             if getattr(self, 'always_overflow', False):
-                total += self.overflow.sizeHint().width() + self.row.spacing()
+                total += self.overflow.width() + self.row.spacing()
             folded = set()
             if total > self.width():
-                total += self.overflow.sizeHint().width() + self.row.spacing()
+                if not getattr(self, "always_overflow", False):
+                    total += self.overflow.width() + self.row.spacing()
                 for w, menu, box, priority in sorted(active, key=lambda item: -item[3]):
+                    if w.property("toolbarPinned"):
+                        continue
                     if total <= self.width():
                         break
                     folded.add(w)
                     total -= widths[w]
+            for w in flexible:
+                self.row.setStretchFactor(w, 1)
             for w, menu, box, _ in active:
                 if w in folded:
                     if w.parentWidget() is not box:
@@ -135,9 +146,9 @@ class ReviewToolbar(QtWidgets.QWidget):
                     self.row.takeAt(0)
                 for item in desired:
                     if item is None:
-                        self.row.addStretch(1)
+                        self.row.addStretch(0)
                     else:
-                        self.row.addWidget(item)
+                        self.row.addWidget(item, 1 if item.property("flexibleTitle") else 0)
             self.overflow.setVisible(bool(folded) or getattr(self, 'always_overflow', False))
         finally:
             self._busy = False

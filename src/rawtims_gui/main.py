@@ -91,6 +91,7 @@ from rawtims_gui.studio.theme import (
 from rawtims_gui.studio.wheel_guard import install_wheel_guard
 from rawtims_gui.studio.widgets import (
     ElidedLabel,
+    HeaderSegmentButton,
     SegmentButton,
     SegmentedBar,
     _WorkflowRailDelegate,
@@ -331,6 +332,7 @@ class MainWindow(QtWidgets.QMainWindow):
             from rawtims_gui.review_layouts import ReviewShell
             self.review_shell = ReviewShell(self, rail, centre, inspector)
             layout.addWidget(self.review_shell)
+        self._initial_focus_cleared = False
         self.pb_composition = None
         self.mode_stack = None
         self.setCentralWidget(central)
@@ -401,7 +403,11 @@ class MainWindow(QtWidgets.QMainWindow):
             central = self.takeCentralWidget()
             self.mode_stack = QtWidgets.QStackedWidget()
             self.mode_stack.addWidget(central)
-            self.mode_stack.addWidget(self.pb_composition)
+            composition_page = WallpaperWidget()
+            composition_layout = QtWidgets.QVBoxLayout(composition_page)
+            composition_layout.setContentsMargins(10, 10, 10, 6)
+            composition_layout.addWidget(self.pb_composition)
+            self.mode_stack.addWidget(composition_page)
             self.setCentralWidget(self.mode_stack)
             self.pb_composition.changed.connect(self._pb_composition_changed)
             self.pb_composition.state_changed.connect(self._update_mode_status)
@@ -488,7 +494,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.removeWidget(self.account_button)
         row.insertWidget(0 if compact else 1, self.account_button, 0 if compact else 1,
                          QtCore.Qt.AlignmentFlag.AlignHCenter if compact else QtCore.Qt.AlignmentFlag.AlignRight)
-        row.setSpacing(2 if compact else 6)
+        row.setSpacing(6)
         self.account_button.set_compact(compact)
         self.check_updates_button.set_compact(compact)
         self.update_controls.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed if compact
@@ -776,7 +782,7 @@ class MainWindow(QtWidgets.QMainWindow):
         group = QtWidgets.QButtonGroup(self)
         group.setExclusive(True)
         for mode, label in PLOT_MODES.items():
-            button = SegmentButton()
+            button = SegmentButton() if self.layout_name == "classic" else HeaderSegmentButton()
             button.setText(label)
             shortcut = self.mode_actions[mode].shortcut().toString(QtGui.QKeySequence.SequenceFormat.NativeText)
             button.setToolTip(f"{label} ({shortcut})")
@@ -925,6 +931,7 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.addWidget(_section_title("Inspector"))
         self.inspector_tabs = QtWidgets.QTabWidget()
         self.inspector_tabs.setDocumentMode(True)
+        self.inspector_tabs.tabBar().setDrawBase(False)
         self.inspector_tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 7px 6px; margin: 3px 1px; }")
         self.stats_panel = StatsPanel(detail_only=self.layout_name == "wall")
         self.stats_panel.blockToggleRequested.connect(self.toggle_block)
@@ -2622,7 +2629,16 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def showEvent(self, event: QtGui.QShowEvent) -> None:
         super().showEvent(event)
+        if not self._initial_focus_cleared:
+            self._initial_focus_cleared = True
+            QtCore.QTimer.singleShot(0, self, self._clear_initial_focus)
         QtCore.QTimer.singleShot(0, self.updater, self.updater.start_scheduler)
+
+    def _clear_initial_focus(self):
+        focused = QtWidgets.QApplication.focusWidget()
+        if focused is not None and self.isAncestorOf(focused):
+            focused.clearFocus()
+        self.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
 
 
 def export_window(window: QtWidgets.QMainWindow, output_path: str) -> bool:

@@ -102,7 +102,7 @@ def test_focus_restores_visibility_without_overwriting_preference(viewer, hidden
     assert shell.rail.isHidden()
     assert shell.rail_strip.isVisibleTo(window)
     # A temporary unfold in Focus must not replace the normal preference.
-    shell.rail_strip.click()
+    shell.rail_expand_button.click()
     shell.set_focus(False)
     settle()
     assert shell.rail.isHidden() == hidden

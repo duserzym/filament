@@ -1,7 +1,6 @@
 """Database sign-in and explicit fraction confirmation, with cancellable workers."""
 from __future__ import annotations
 
-import importlib
 from datetime import datetime
 from html import escape
 from threading import Event
@@ -13,11 +12,8 @@ from rawtims.fractions import Fraction, apply_link
 from rawtims.upbdb import (
     Candidate,
     Client,
-    ConnectionFailed,
     DatabaseError,
     MatchResult,
-    TokenStore,
-    KEYRING_SERVICE,
     applied_chemistry_steps,
     cache_age,
     parse_fraction_id,
@@ -27,21 +23,6 @@ from rawtims_gui.studio.workers import FunctionWorker
 
 # Keep worker/signal wrappers alive if a dialog is closed during a request.
 _WORKERS = set()
-
-
-def _mark_session_only(client):
-    """Check persistence in the auth worker; never alter the normal token store."""
-    client._ui_session_only = False
-    if not isinstance(client.tokens, TokenStore):
-        return
-    token = client.tokens.memory.get(client.server)
-    if token is None:
-        return  # A saved token read from the keychain is already persistent.
-    try:
-        saved = importlib.import_module('keyring').get_password(KEYRING_SERVICE, client.server)
-        client._ui_session_only = saved != token
-    except Exception:  # Keychain backends have platform-specific exceptions.
-        client._ui_session_only = True
 
 _METHOD_NAMES = {
     "SP-TIMS-ANNEAL": "Anneal", "SP-TIMS-CA": "Chemical abrasion", "SP-TIMS-LEACH": "Leach",
@@ -182,14 +163,9 @@ class _AsyncDialog(QtWidgets.QDialog):
 
 class ConnectDialog(_AsyncDialog):
     """Studio's browser handoff, sharing the existing connection and settings."""
-    accountChecked = QtCore.Signal(object)
-
-    def __init__(self, server: str = "", parent=None, *, client_factory=Client, current_client=None,
-                 account_only=False, account_status=None):
+    def __init__(self, server: str = "", parent=None, *, client_factory=Client, current_client=None):
         super().__init__(parent)
-        self.account_only = account_only
-        self.account_status = account_status if account_only else None
-        self.setWindowTitle("Account" if account_only else "Database connection")
+        self.setWindowTitle("Database connection")
         self.resize(520, 280)
         self.client_factory, self.client = client_factory, current_client
         self.pending = None
@@ -197,23 +173,11 @@ class ConnectDialog(_AsyncDialog):
         layout = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
         self.server = QtWidgets.QLineEdit(server)
-        form.addRow("Server" if account_only else "Server address", self.server)
+        form.addRow("Server address", self.server)
         layout.addLayout(form)
         self.account_label = QtWidgets.QLabel()
         self.account_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        if account_only:
-            form.addRow('Account', self.account_label)
-        else:
-            layout.addWidget(self.account_label)
-        self.state_label = QtWidgets.QLabel()
-        self.state_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-        self.state_label.setWordWrap(True)
-        self.state_label.setVisible(account_only)
-        layout.addWidget(self.state_label)
-        self.session_label = QtWidgets.QLabel('This sign-in lasts until the app closes.')
-        self.session_label.setWordWrap(True)
-        self.session_label.hide()
-        layout.addWidget(self.session_label)
+        layout.addWidget(self.account_label)
         intro = QtWidgets.QLabel(f"Sign in opens UPbDB in your browser. Use ORCID, Google, GitHub or a password there, then approve {branding.APP_NAME}. Return here to finish connecting.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -223,8 +187,6 @@ class ConnectDialog(_AsyncDialog):
         self.connect_button = buttons.addButton("Use saved sign-in", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
         self.signout_button = buttons.addButton("Sign out", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
         self.cache_button = buttons.addButton("Use offline cache", QtWidgets.QDialogButtonBox.ButtonRole.ActionRole)
-        self.connect_button.setVisible(not account_only)
-        self.cache_button.setVisible(not account_only)
         self.signin_button.clicked.connect(self.sign_in)
         self.connect_button.clicked.connect(self.connect_database)
         self.signout_button.clicked.connect(self.sign_out)
@@ -238,8 +200,6 @@ class ConnectDialog(_AsyncDialog):
         if self.pending is not None:
             self.message.setText('The server address changed. Start Sign in again.')
         self.pending = None
-        if self.account_only:
-            self.account_status = None
         self.refresh_account()
 
     def refresh_account(self):
@@ -251,45 +211,6 @@ class ConnectDialog(_AsyncDialog):
         account = self.client.account if same else {}
         self.account_label.setText("Signed in as " + (account.get('display_name') or account['username']) if account else "Not signed in")
         self.signout_button.setEnabled(bool(account) and not self.busy)
-        if self.account_only:
-            state, name = self.account_status or (
-                ('offline' if self.client.offline_only else 'signed_in',
-                 account.get('display_name') or account['username']) if account else ('signed_out', ''))
-            self.account_label.setText(name or ('Signed in' if state in ('signed_in', 'offline') else
-                                               'Checking…' if state == 'checking' else 'Not signed in'))
-            self.state_label.setText({
-                'signed_out': 'Not signed in.', 'checking': 'Checking the connection…',
-                'signed_in': 'Signed in.',
-                'offline': 'Offline or server unavailable. You are still signed in.',
-                'expired': 'Your sign-in expired. Please sign in again.',
-            }[state])
-            self.signout_button.setEnabled(bool(account) and state in ('signed_in', 'offline') and not self.busy)
-            self.session_label.setVisible(bool(account) and state in ('signed_in', 'offline')
-                                          and getattr(self.client, '_ui_session_only', False))
-
-    def check_account(self):
-        if self.busy or self.pending is not None or not self.server.text().strip():
-            return
-        server = self.server.text()
-        name = self.account_status[1] if self.account_status else ''
-        self.account_status = ('checking', name)
-        self.operation = 'check'
-        def check():
-            client = self.client_factory(server, cancelled=self.cancelled.is_set)
-            cached = client.account or {}
-            cached_name = name or cached.get('display_name') or cached.get('username') or ''
-            if not client.tokens.get(client.server):
-                return 'signed_out', '', client
-            _mark_session_only(client)
-            try:
-                client.use_token()
-            except ConnectionFailed:
-                return 'offline', cached_name, client
-            except DatabaseError as error:
-                return ('expired', '', client) if error.status == 401 else ('offline', cached_name, client)
-            return 'signed_in', client.account.get('display_name') or client.account['username'], client
-        self.run(check)
-        self.refresh_account()
 
     def set_busy(self, busy):
         for widget in (self.server, self.signin_button, self.connect_button, self.signout_button, self.cache_button):
@@ -328,7 +249,6 @@ class ConnectDialog(_AsyncDialog):
         def exchange():
             client = self.client_factory(server, cancelled=self.cancelled.is_set)
             client.exchange_code(code)
-            _mark_session_only(client)
             return client
         self.run(exchange)
         return True
@@ -339,7 +259,6 @@ class ConnectDialog(_AsyncDialog):
         def connect():
             client = self.client_factory(server, cancelled=self.cancelled.is_set)
             client.use_token()
-            _mark_session_only(client)
             return client
         self.run(connect)
 
@@ -371,41 +290,17 @@ class ConnectDialog(_AsyncDialog):
         operation, self.operation = self.operation, None
         if self.cancelled.is_set():
             return
-        if operation == 'check':
-            state, name, candidate = client
-            self.account_status = (state, name)
-            if state in ('signed_in', 'offline'):
-                self.client = candidate
-            if state == 'signed_in':
-                candidate.cancelled = lambda: False
-                self.accountChecked.emit(candidate)
-            self.set_busy(False)
-            self.message.clear()
-            return
         self.client = client
-        if self.account_only:
-            account = client.account or {}
-            self.account_status = ('signed_in', account.get('display_name') or account['username']) if account else ('signed_out', '')
         if operation == 'signout':
-            if self.account_only:
-                self.accountChecked.emit(None)
             self.set_busy(False)
             self.message.setText("Signed out. The local sign-in token was forgotten.")
         else:
             client.cancelled = lambda: False
-            if self.account_only:
-                self.accountChecked.emit(client)
-                self.set_busy(False)
-                self.message.clear()
-            else:
-                self.accept()
+            self.accept()
 
     @QtCore.Slot(str, str)
     def _failed(self, message, trace):
-        checking = self.operation == 'check'
         self.pending, self.operation = None, None
-        if checking:
-            self.account_status = ('offline', self.account_status[1])
         super()._failed(message, trace)
 
     def reject(self):

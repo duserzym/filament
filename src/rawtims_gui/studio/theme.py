@@ -356,6 +356,7 @@ def _stylesheet(theme: ThemeSpec) -> str:
     #IsotopeSectionLine {{ background: {theme.input_border}; }}
     #MetricValue {{ font-size: 22px; font-weight: 700; }}
     #WorkflowLabel, #WorkflowContextTitle {{ font-size: 12px; font-weight: 600; }}
+    #InspectorStripHeader {{ border: none; background: transparent; }}
     #ControlBarDivider {{ background: {theme.input_border}; border: none; }}
     #SecondaryText, #PanelBody, #ControlBarLabel {{ color: {theme.muted}; font-size: 11px; }}
     #InspectorHint, #WorkflowStatusCompact {{ color: {theme.muted}; font-size: 9px; }}
@@ -460,10 +461,9 @@ def _stylesheet(theme: ThemeSpec) -> str:
     QToolButton[segmentChild="true"] {{ color: {theme.muted}; font-weight: 500; }}
     QToolButton[segmentChild="true"]:hover {{ color: {theme.text}; }}
     QToolButton[segmentChild="true"]:checked {{ color: {theme.accent}; font-weight: 600; }}
-    #AccountButton, QToolButton[headerIcon="true"] {{
+    QToolButton[headerIcon="true"] {{
         background: transparent; border: none; padding: 0; margin: 0; min-width: 0; min-height: 0;
     }}
-    #AccountButton:hover, #AccountButton:pressed, #AccountButton:checked, #AccountButton:focus, #AccountButton:disabled,
     QToolButton[headerIcon="true"]:hover, QToolButton[headerIcon="true"]:pressed,
     QToolButton[headerIcon="true"]:checked, QToolButton[headerIcon="true"]:focus,
     QToolButton[headerIcon="true"]:disabled {{ background: transparent; border: none; }}
@@ -474,7 +474,10 @@ def _stylesheet(theme: ThemeSpec) -> str:
     #ReviewToolbar {{ background: transparent; border: none; }}
     #ReviewToolbar QToolButton[headerMenu="true"], QToolButton[headerMenu="true"] {{
         background: transparent; border: 1px solid transparent; border-radius: 7px;
-        color: {theme.text}; font-weight: 500; padding: 0 18px 0 8px; min-width: 0; min-height: 0;
+        color: {theme.text}; font-size: 11px; font-weight: 500; padding: 0 18px 0 8px; min-width: 0; min-height: 0;
+    }}
+    #ReviewToolbar QToolButton[headerMenu="true"]::menu-indicator, QToolButton[headerMenu="true"]::menu-indicator {{
+        subcontrol-origin: padding; subcontrol-position: center right; right: 5px;
     }}
     #ReviewToolbar QToolButton[headerMenu="true"]:hover, QToolButton[headerMenu="true"]:hover {{
         background: {theme.row_hover}; border-color: {theme.input_border};
@@ -485,6 +488,12 @@ def _stylesheet(theme: ThemeSpec) -> str:
     #ReviewToolbar QToolButton[headerMenu="true"]:focus, QToolButton[headerMenu="true"]:focus {{
         border-color: {theme.accent};
     }}
+    #ReviewToolbar QToolButton[headerIcon="true"] {{ background: transparent; border: none; padding: 0; min-width: 0; min-height: 0; }}
+    #ReviewToolbar QToolButton[headerIcon="true"]::menu-indicator {{ image: none; width: 0; }}
+    #StageSegmentBar QToolButton[headerSegment="true"] {{ font-size: 11px; padding: 0 6px; min-height: 0; }}
+    #StageSegmentBar QToolButton[headerSegment="true"]::menu-indicator {{ image: none; width: 0; height: 0; }}
+    #WorkflowContextTitle {{ font-size: 13px; font-weight: 600; }}
+    #PbCompositionHeader QPushButton {{ padding: 0 10px; min-height: 0; }}
     #RunPicker, QComboBox[cardTitlePicker="true"] {{
         background: transparent; border: 1px solid transparent; border-radius: 7px;
         color: {theme.text}; font-size: 13px; font-weight: 600;
@@ -519,6 +528,7 @@ def _stylesheet(theme: ThemeSpec) -> str:
     }}
     #RailCollapsedStrip, #InspectorCollapsedStrip, QFrame[collapsedStrip="true"] {{
         background: {theme.glass}; border: 1px solid {theme.input_border}; border-radius: 10px;
+        margin: 7px 0;
     }}
     QToolButton[collapsedTab="true"] {{
         background: transparent; border: 1px solid transparent; border-radius: 6px;

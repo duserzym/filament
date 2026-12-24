@@ -8,7 +8,7 @@ from rawtims_gui.studio.theme import THEMES, ThemeSpec, active_theme, theme_colo
 
 SIZE = 28
 VALID_KINDS = frozenset({
-    "undo", "redo", "info", "focus",
+    "undo", "redo", "info", "focus", "restore",
     "collapse-left", "expand-left", "collapse-right", "expand-right",
 })
 _THEME_EVENTS = (
@@ -76,6 +76,18 @@ def _draw_icon(painter: QtGui.QPainter, kind: str, origin: QtCore.QPointF, color
             ((11.2, 3.0), (15.0, 3.0), (15.0, 6.8)),
             ((3.0, 11.2), (3.0, 15.0), (6.8, 15.0)),
             ((11.2, 15.0), (15.0, 15.0), (15.0, 11.2)),
+        ):
+            path.moveTo(*pts[0])
+            path.lineTo(*pts[1])
+            path.lineTo(*pts[2])
+        painter.drawPath(path)
+    elif kind == "restore":
+        path = QtGui.QPainterPath()
+        for pts in (
+            ((6.8, 3.0), (6.8, 6.8), (3.0, 6.8)),
+            ((11.2, 3.0), (11.2, 6.8), (15.0, 6.8)),
+            ((3.0, 11.2), (6.8, 11.2), (6.8, 15.0)),
+            ((15.0, 11.2), (11.2, 11.2), (11.2, 15.0)),
         ):
             path.moveTo(*pts[0])
             path.lineTo(*pts[1])

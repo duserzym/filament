@@ -17,7 +17,7 @@ from rawtims.pbcomp.session import (
 )
 from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.plots import style_plot_axes
-from rawtims_gui.studio.theme import theme_color
+from rawtims_gui.studio.theme import NeumorphicFrame, theme_color
 from rawtims_gui.studio.widgets import RoundedPlotWidget
 from rawtims_gui.studio.workers import FunctionWorker
 
@@ -58,7 +58,7 @@ def button(layout, label, slot):
     return control
 
 
-class PbCompositionWidget(QtWidgets.QWidget):
+class PbCompositionWidget(NeumorphicFrame):
     changed = QtCore.Signal()
     state_changed = QtCore.Signal()
 
@@ -74,16 +74,21 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self._import_errors = ''
         self._selected_run = None
         layout = QtWidgets.QVBoxLayout(self)
-        self.header = QtWidgets.QWidget()
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.header = QtWidgets.QFrame()
         self.header.setObjectName('PbCompositionHeader')
         self.header.setProperty('cardHeader', True)
-        self.header.setFixedHeight(34)
+        self.header.setFixedHeight(40)
         header = QtWidgets.QHBoxLayout(self.header)
-        header.setContentsMargins(0, 0, 0, 0)
+        header.setContentsMargins(8, 5, 8, 5)
+        header.setSpacing(6)
         title = QtWidgets.QLabel('Pb composition · measured run ratios')
+        title.setObjectName('WorkflowContextTitle')
         header.addWidget(title, 1)
-        button(header, 'Choose files…', self.choose_files)
-        button(header, 'Choose folder…', self.choose_folder)
+        button(header, 'Choose files…', self.choose_files).setFixedHeight(28)
+        button(header, 'Choose folder…', self.choose_folder).setFixedHeight(28)
+        from rawtims_gui.review_layouts import control_divider
+        header.addWidget(control_divider())
         layout.addWidget(self.header)
         self.notice = QtWidgets.QLabel('Drop Phoenix 208Pb Dyn XLSX or TIMSDP runs here. Review and confirm each IC / DS pair.')
         self.notice.setWordWrap(True)

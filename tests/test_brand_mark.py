@@ -146,15 +146,16 @@ def test_rail_brand_lockup_and_collapsed_strip(qt_settings_folder, monkeypatch, 
 
         if layout == "wall":
             strip = window.review_shell.rail_strip
-            assert not strip.icon().isNull()
-            assert strip.iconSize() == QtCore.QSize(16, 16)
-            assert strip.maximumWidth() <= 28
-            assert strip.minimumWidth() == strip.maximumWidth()
-            assert strip.text() == "›"
-            assert strip.toolTip() == "Unfold workflow and fractions"
-            assert strip.accessibleName() == "Unfold workflow and fractions"
-            assert strip.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-            assert strip.property("railStrip") is True
+            strip_mark = strip.findChild(BrandMark)
+            assert strip_mark is not None and not strip_mark.pixmap().isNull()
+            assert strip_mark.icon_size == 16
+            assert strip.minimumWidth() == strip.maximumWidth() == 40
+            assert strip.property("collapsedStrip") is True
+            expand = window.review_shell.rail_expand_button
+            assert strip.isAncestorOf(expand)
+            assert expand.toolTip() == "Unfold workflow and fractions"
+            assert expand.accessibleName() == "Unfold workflow and fractions"
+            assert expand.property("headerIcon") is True
     finally:
         _dispose(window)
 

@@ -8,6 +8,7 @@
 # DataFrameTableModel is not copied: it needs pandas, which this app does not
 # use; rawtims_gui.cycle_table holds a NumPy model with the same role.
 # Local changes:
+# - HeaderSegmentButton sizes the review header tabs to their text.
 # - imports: only what these classes need; the theme import points at the
 #   vendored rawtims_gui.studio.theme instead of GUI.theme.
 from __future__ import annotations
@@ -48,6 +49,16 @@ class SegmentButton(QtWidgets.QToolButton):
         option.text = self.fontMetrics().elidedText(self.text(), QtCore.Qt.TextElideMode.ElideRight, max(8, self.width()-8))
         painter = QtWidgets.QStylePainter(self)
         painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, option)
+
+
+class HeaderSegmentButton(SegmentButton):
+    """Content-sized header segment without native menu-indicator allowance."""
+
+    def sizeHint(self):
+        return QtCore.QSize(self.fontMetrics().horizontalAdvance(self.text()) + 12, 24)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
 
 
 class _WorkflowRailDelegate(QtWidgets.QStyledItemDelegate):

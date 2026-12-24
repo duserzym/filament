@@ -93,12 +93,14 @@ build imports; the engine does not import it.
 ## Review layout G1b
 
 The three cards share a top edge and fill the work area, with no toolbar above
-them. The centre card starts with a 34 px header: naturally sorted run picker,
+them. The centre card starts with a 40 px header: naturally sorted run picker,
 Ratios / Intensities / Table / Distributions, Functions, Options, Undo/Redo,
 run information/warnings, Focus and ⋯. Secondary groups move into content-sized
 submenus under ⋯ when they do not fit; they retain their original widgets and
 actions. Options contains global scale/fit/shared-mask and mouse-mode controls.
-Warnings stay in reach as a compact count, with full details in Run info.
+The view switch stays visible at all supported sizes; Options, Functions and
+Undo/Redo fold first. Import hides run controls while retaining menus and
+shortcuts. Warnings stay in reach as a compact count, with full details in Run info.
 Cycles used, history and the selection legend share the 24 px status bar.
 
 Each plot has a two-line live header (name, mean ± 1σ % SE, n and standard
@@ -132,22 +134,25 @@ already collapsed inspector. Focus geometry is transient and cannot overwrite
 the normal panel preferences. Focus itself is a viewer setting. Maximise also
 folds an open rail, and restores rail/Focus handles on return.
 
-The inspector's aligned 34 px header holds collapse, version/update and account
-controls, with account at the top right. Its 30 px collapsed strip retains expand,
+The inspector's aligned 40 px header holds collapse, version/update and account
+controls, with account at the top right. Its 40 px collapsed strip retains expand,
 account initials, update status and S/R/C/E controls. Plot maximisation moves the
 update/account group into the visible centre header and restores it afterwards.
 Pb composition has the same controls at its header's top right; classic keeps
-account beside update in its work-card header. The account button opens Server,
-Account, connection status and Sign in / Sign out, without data-loading controls;
-the Database menu and Export connection routes remain. A cached sign-in is checked
-in the background during normal interactive startup and on opening the account
-window. Offline checks retain the token; a 401 follows the normal expired-token
-policy. The shared button follows the palette and elides long names within the
-space left beside the version and collapse controls.
+account beside update in its work-card header. The account button opens the
+existing Database connection window, exactly as the Database menu and Export
+Connect… routes do. Cancelling it preserves the
+connection, settings and displayed account state. A cached sign-in is checked
+in the background during normal interactive startup and on application
+activation. Offline checks retain the token; a 401 follows the normal
+expired-token policy. The shared button follows the palette and elides long names within the
+space left beside the version and collapse controls. Rechecks retain the last
+known status and a hung background probe cannot delay quitting. Both collapsed
+strips have matching full-height cards with centred controls and 6 px gaps.
 
 The inspector retains Stats / Rules / Corrections / Export, including staged
 Reduction and Run info under Corrections. It defaults to 300 px, resizes with
-the remembered splitter, and collapses to 30 px. Run info and workflow links
+the remembered splitter, and collapses to 40 px. Run info and workflow links
 unfold it when needed. Rules preview/Apply and Reduction Apply/diff are unchanged.
 Table remains a full-area view: a permanently open drawer would reduce every
 plot's height, while the card header and Cmd/Ctrl+3 already provide immediate access.

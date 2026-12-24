@@ -79,7 +79,7 @@ def test_inspector_preserves_width_and_persists_per_viewer(wall):
     expanded = shell.splitter.sizes()
     shell.inspector.set_collapsed(True, animate=False)
     settle()
-    assert shell.inspector.width() == 30
+    assert shell.inspector.width() == 40
     shell.inspector.set_collapsed(False, animate=False)
     settle()
     assert shell.splitter.sizes() == expanded
@@ -92,7 +92,7 @@ def test_inspector_preserves_width_and_persists_per_viewer(wall):
     settle()
     try:
         assert second.review_shell.inspector.collapsed
-        assert second.review_shell.inspector.width() == 30
+        assert second.review_shell.inspector.width() == 40
         second.review_shell.inspector_action.trigger()
         settle()
         assert abs(second.review_shell.inspector.width() - expanded[1]) <= 1
@@ -234,7 +234,7 @@ def test_reduced_motion_and_instant_keyboard_paths(wall, monkeypatch, variable):
     assert reduced_motion(inspector)
     inspector.set_collapsed(True, animate=True)
     settle()
-    assert inspector.width() == 30
+    assert inspector.width() == 40
     assert inspector.animation.state() == QtCore.QAbstractAnimation.State.Stopped
     wall.review_shell.inspector_action.trigger()
     assert not inspector.collapsed
@@ -251,7 +251,7 @@ def test_mouse_panel_motion_is_short_ease_out_keyboard_is_instant(wall, monkeypa
     assert 0 < panel.animation.duration() < 300
     assert panel.animation.easingCurve().type() == QtCore.QEasingCurve.Type.OutCubic
     QtTest.QTest.qWait(210)
-    assert panel.width() == 30
+    assert panel.width() == 40
     wall.review_shell.inspector_action.trigger()
     settle()
     assert not panel.collapsed and panel.animation.state() == QtCore.QAbstractAnimation.State.Stopped
@@ -312,12 +312,12 @@ def test_focus_folds_inside_window_and_restores_each_panel_and_width(wall):
     settle()
     assert shell.focused and shell.focus_action.isChecked()
     assert shell.rail.isHidden() and shell.rail_strip.isVisibleTo(wall)
-    assert shell.inspector.collapsed and shell.inspector.width() == 30
+    assert shell.inspector.collapsed and shell.inspector.width() == 40
     assert shell.splitter.transient
     assert shell.focus_action.shortcut() == QtCore.QKeyCombination(
         QtCore.Qt.KeyboardModifier.ControlModifier | QtCore.Qt.KeyboardModifier.ShiftModifier,
         QtCore.Qt.Key.Key_F)
-    shell.rail_strip.click()
+    shell.rail_expand_button.click()
     settle()
     assert shell.rail.isVisibleTo(wall) and shell.inspector.collapsed
     shell.inspector.button.click()
@@ -470,6 +470,9 @@ def test_toolbar_and_panels_fit_all_sizes_and_focus(wall, width, height):
         for widget in (shell.toolbar, shell.centre, shell.inspector):
             assert bounds.contains(QtCore.QRect(widget.mapTo(wall, QtCore.QPoint()), widget.size()))
         for widget, menu, _, _ in shell.toolbar.entries:
+            if widget.property("toolbarAvailable") is False:
+                assert not widget.isVisibleTo(wall)
+                continue
             if menu.menuAction().isVisible():
                 continue
             assert shell.toolbar.rect().contains(QtCore.QRect(widget.mapTo(shell.toolbar, QtCore.QPoint()), widget.size()))
@@ -478,7 +481,12 @@ def test_toolbar_and_panels_fit_all_sizes_and_focus(wall, width, height):
             assert card.plot.view_box.height() >= 128
             assert card.blocks.height() == 18
         if focus:
-            assert wall.plot_wall.viewport().width() > width * .88
+            # Keep the original plot-area budget after accounting for the
+            # explicitly widened strips (formerly 26/30 px) and rail gap (2 px).
+            added_strip_chrome = ((shell.rail_strip.width() - 26)
+                                  + (shell.inspector.width() - 30)
+                                  + (shell.work_row.spacing() - 2))
+            assert wall.plot_wall.viewport().width() + added_strip_chrome > width * .88
 
 
 def test_maximise_restores_open_rail_and_focus_strips(wall):

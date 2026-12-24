@@ -115,7 +115,9 @@ Version/update and your name or **Sign in** stay at the inspector's top right.
 Its collapsed strip keeps account initials and an update icon with a badge.
 Maximising a plot moves these controls into the centre header; Pb composition
 keeps them in its own header. Offline and expired sign-ins are labelled explicitly.
-Click the account for Server, Account, connection status and **Sign in… / Sign out**.
+Click the account to open the existing **Database connection** window, also
+available from the Database menu and Export **Connect…**. Cancelling preserves
+your connection, settings and displayed sign-in state.
 If the keychain is unavailable, this window explains that the sign-in lasts until
 the app closes. The **Database** menu and **Export** tab's **Connect…** route remain.
 

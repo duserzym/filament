@@ -7,12 +7,15 @@ import time
 from PySide6 import QtCore, QtWidgets
 
 from rawtims import upbdb
-from rawtims_gui.studio.workers import FunctionWorker
 
 
 def account_name(client):
     account = client.account or {}
     return account.get('display_name') or account.get('username') or ''
+
+
+class ProbeSignals(QtCore.QObject):
+    completed = QtCore.Signal(object)
 
 
 class AccountStateController(QtCore.QObject):
@@ -25,7 +28,10 @@ class AccountStateController(QtCore.QObject):
         self.started = self.stopped = self.interacting = False
         self.generation = 0
         self.worker = None
+        self.probe_signals = ProbeSignals(self)
+        self.probe_signals.completed.connect(self._completed, QtCore.Qt.ConnectionType.QueuedConnection)
         self.cancelled = threading.Event()
+        self.last_result = None
         self.last_check = float('-inf')
         self._snapshot = None
         self.timer = QtCore.QTimer(self)
@@ -35,12 +41,11 @@ class AccountStateController(QtCore.QObject):
         self.panel.databaseStateChanged.connect(self.sync)
         self.panel.databaseInteractionStarted.connect(self.begin_interaction)
         self.panel.databaseInteractionFinished.connect(self.end_interaction)
-        self.panel.databaseAccountChecked.connect(self.account_checked)
         self.sync()
 
     def register(self, button):
         self.buttons.append(button)
-        button.clicked.connect(lambda: self.panel.connect_database(account_only=True))
+        button.clicked.connect(lambda: self.panel.connect_database())
         self._render()
 
     def _render(self):
@@ -71,12 +76,14 @@ class AccountStateController(QtCore.QObject):
 
     def end_interaction(self):
         self.interacting = False
-        self._snapshot = None
         self.sync()
+        self._resume()
 
-    def account_checked(self, state, name, server):
-        self.sync()
-        self._set(state, name, server)
+    def _resume(self):
+        """Ask again when an open window made us discard the first answer."""
+        if self.state == 'checking' and self.worker is None and not self.interacting:
+            self.last_check = float('-inf')
+            self.check()
 
     def start(self):
         if self.started or self.stopped:
@@ -107,9 +114,14 @@ class AccountStateController(QtCore.QObject):
         self.timer.start()
         generation = self.generation
         current = self.panel.database_client
-        client = upbdb.Client(server, cancelled=self.cancelled.is_set)
+        try:
+            client = upbdb.Client(server, cancelled=self.cancelled.is_set)
+        except (ValueError, upbdb.DatabaseError):
+            self._set('signed_out', server=server)
+            return
         name = account_name(current) if current else account_name(client)
-        self._set('checking', name, server)
+        if self.state == 'signed_out' and (name or self.last_result is None):
+            self._set('checking', name, server)
 
         def probe():
             # Both keychain access and the authenticated request run here.
@@ -123,14 +135,29 @@ class AccountStateController(QtCore.QObject):
             except upbdb.DatabaseError as error:
                 return 'expired' if error.status == 401 else 'offline'
 
-        worker = FunctionWorker(probe)
-        self.worker = worker
-        worker.signals.succeeded.connect(
-            lambda state: self._result(generation, server, current, client, name, state))
-        worker.signals.failed.connect(
-            lambda *_: self._result(generation, server, current, client, name, 'offline'))
-        worker.signals.finished.connect(self._finished)
-        QtCore.QThreadPool.globalInstance().start(worker)
+        signals = self.probe_signals
+
+        def run():
+            try:
+                state = probe()
+            except Exception:
+                state = 'offline'
+            try:
+                signals.completed.emit((generation, server, current, client, name, state))
+            except RuntimeError:
+                # The window may already have been destroyed. Daemon probes
+                # never retain Qt's thread pool or delay application teardown.
+                pass
+
+        self.worker = threading.Thread(target=run, daemon=True, name='account-probe')
+        self.worker.start()
+
+    @QtCore.Slot(object)
+    def _completed(self, result):
+        self.worker = None
+        self._result(*result)
+        if self.state == 'checking' and not self.stopped:
+            QtCore.QTimer.singleShot(1000, self, self._resume)
 
     def _result(self, generation, server, current, client, name, state):
         if self.stopped:
@@ -147,10 +174,8 @@ class AccountStateController(QtCore.QObject):
                 self.panel._refresh_database()
                 self.sync()
             name = account_name(client)
+        self.last_result = state
         self._set(state, name if state in ('signed_in', 'offline', 'checking') else '', server)
-
-    def _finished(self):
-        self.worker = None
 
     def stop(self):
         if self.stopped:
