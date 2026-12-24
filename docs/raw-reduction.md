@@ -16,23 +16,63 @@ ADC zero 8388608, V/code 1.192092896e-6, electron charge 1.6021892e-19 C.
 
 ## Validated format subset
 
-The four-sequence method `Pb 205 Daly 150 ratios wo 208` and static Faraday U with
-269.5/270.5 baselines and 270 peak are recognized from `.ief` and checked against
-scan masses. Only 1000 ms integrations are supported. Unknown methods, incomplete
-integrations, malformed DAT/IDX/STS and unsupported status types raise
-`UnsupportedFile` with the method name. `reprocess_with_fallback` explicitly retries
-workbook reduction and records the error/actual route; raw-only controls still fail.
-A workbook accompanies the raw folder to establish the existing function/row keys.
-No general MassLynx or two-sequence Pb decoder is claimed. Short terminal U
-integrations use the scans actually acquired and produce an explicit warning;
-unfinished baseline-only tails are ignored with a warning. A Pb cycle missing
-one or more sequences cannot supply all ratios. Such tails, and workbooks with
-an extra row but no corresponding peak acquisition, refuse raw reprocessing.
-Of the 33 example runs, 27 currently have safe raw/workbook row correspondence;
-two use the undecoded two-sequence method, two have incomplete terminal Pb
-cycles and two U workbooks have an extra row without a peak acquisition. Their
-acquired workbook values remain readable. Unknown workbook function formulas
-also refuse changed-parameter recalculation instead of leaving stale columns.
+The raw route supports `Pb 205 Daly 150 ratios wo 208`, five-sequence
+`Pb 202-205 Daly <count> ratios wo 208` (including 160),
+`Pb 202-205 Daly variable ratios wo 208`, and U peak hopping
+`U oxide 270-265_Daly_150 ratios`, `U oxide 270-265_Daly_225 ratios`,
+`U oxide 270-265_Daly_250 ratios`, and `U oxide 270-265_Daly_300 ratios`.
+Static Faraday U with 269.5/270.5 baselines and a 270 peak remains supported.
+For the new methods, event masses must be one or more blocks, each containing
+the two baseline masses followed by one or more whole peak-sequence repeats.
+Method names and scan structure must agree; only 1000 ms integrations are
+validated. Unknown structures, functions, malformed DAT/IDX/STS and unsupported
+status types refuse with a clear reason. Two-sequence Pb remains unavailable.
+The accompanying workbook establishes stable column and row keys for saved masks.
+When two `.ief` files exist (including an unrelated method), `_extern.inf` or
+`MLCURTXT.TXT` must name exactly one, and the workbook method must agree.
+Conflicting or missing method metadata refuses ambiguous acquisitions; the
+selected method must still be supported. Single-`.ief` source hashes are unchanged.
+A workbook with no cycle rows opens, but its raw route refuses with a plain reason.
+
+At acquired settings the workbook route retains every numeric bit. Raw reductions
+record maximum and median relative differences from the workbook in provenance
+and warnings. Five-sequence Pb Daly beams must agree within 1e-4 relative or
+0.4 counts/s absolute. Faraday beams must agree within 1e-4, or have offsets
+constant within 1 count/s in each block and no larger than three standard errors
+of that block's measured baseline. The SE combines the two 30-scan baseline
+means using their decoded scan scatter; unavailable scans refuse the exception.
+Faraday mass geometry must match uniquely by median relative difference over
+rows, then every beam row is checked. Larger ratio differences are accepted only
+when they follow from verified beams and the cached ratios agree with formulas
+rebuilt from the cached beams within 1e-4. Offset warnings name the collector,
+affected cycle count and largest offset. This check uses acquired settings even
+when a different dead time is requested. Isolated U Daly differences above 1e-5
+produce a warning with the affected cycle count; raw values are retained. Small
+block-constant beam offsets are reported with their cycle count and largest
+offset in counts/s. Five scans cannot reject at two sample SDs. In a 15-scan
+baseline, however, one rejected scan is 6.7%: the legacy 5% limit stops the next
+pass, not the current pass. This edge may explain different baseline means;
+vendor baseline selection remains unverified. No cached values replace raw results.
+
+A stopped U Daly or supported Pb run keeps exactly one unmatched terminal workbook
+row missing/invalid, with its workbook block and time, after the other rows agree.
+This includes U stops within precycles and Pb stops eight scans into a new block's
+baselines. Prefix row times must agree within 5 ms to allow common-time rounding.
+If U ends on a complete cycle and its workbook ends with a near-identical copy of the preceding row at
+the same time, raw retains the real cycle and reports the known workbook duplicate.
+For a complete Pb run with equal raw/workbook row counts, exactly one terminal
+workbook row at half the preceding time step (within 5 ms), while raw takes the
+full step and all earlier times agree, is excluded from comparison and Faraday
+geometry matching. Earlier five-sequence Pb values must still pass verification.
+Raw retains the real final cycle and warns in plain words. For the four-sequence
+Pb 205 method this recognition changes comparison statistics and warnings only.
+Static U still reduces an acquired partial integration. The existing four-sequence
+Pb method may ignore a partial terminal cycle only when its complete cycles match
+all workbook columns within 1e-5. Other row-count differences still refuse.
+Workbook dead-time edits use decoded baselines for matching rows and the last
+baseline for the terminal row; unknown correspondence warns and uses zero baseline.
+Unfinished baseline-only tails produce a warning. `reprocess_with_fallback` records
+an explicit workbook fallback; it never claims raw reduction succeeded.
 
 DAT has 32 float32 (value,time) pairs per scan (256 bytes). IDX has 22-byte records,
 with DAT offsets at byte 0, point-count/flags at 4 and time in minutes at 12. The
@@ -53,8 +93,8 @@ per cycle with no BI. Acquisition count is inferred from masses, not scan-group 
 
 Baseline `as_acquired` follows the file's apply-baselines flag; `measured` explicitly
 requests the same measured half-mass baseline procedure; `offset` additionally
-subtracts specified collector offsets in output units (Pb cps, U V). The raw route
-requires the measured baseline acquisitions for every mode. Tau Time/Gain and HT
+subtracts specified collector offsets in output units (Daly/Pb cps, static U V).
+The raw route requires the measured baseline acquisitions for every mode. Tau Time/Gain and HT
 Scaling response models have not been decoded; this implementation does not expose
 unverified controls for them.
 
@@ -67,7 +107,7 @@ and uses B=0. This is explicitly a cycle-level approximation, not raw reduction.
 
 ## Anomalies and limits
 
-U `270/267` repeats mass-270 intensity in these workbooks. Readers flag the alias;
+Some static U workbooks label mass-270 intensity as `270/267`. Readers flag the alias;
 the physical oxide path uses intensities or `270/265 × 265/267`. Reprocessing a changed
 r18 rebuilds corrected columns from intensities, updates their metadata and retains
 their original keys for masks. The run's parameter record is authoritative if the
@@ -76,13 +116,44 @@ through exactly. Duplicated terminal timestamps are warnings. Raw U emits the ac
 last acquisition while preserving row count; it intentionally differs from the cached
 terminal duplicate.
 
-The read-only investigation on KD33 z1/z2 established maximum per-cycle relative
-bounds of 3e-6 for Pb functions (sub-ms common-time residual) and 1e-10 for U, excluding
-the cached duplicate terminal row. Constants in the decoder state these bounds.
-For 36.3→40 ns, workbook intrinsic approximation error was ≤0.174 ppm/cycle on those
-two runs. These are evidence-specific tolerances, not guarantees for all methods or
-beam strengths. See `recalculation-demo.md` for measured aggregate comparisons and
-scratch-only hand-off reproduction.
+U Daly uses two 15-scan baselines at 264.5/265.5 and 18 cycles of
+265/267/270 (five scans each). It drops the first three cycles of each block,
+subtracts the mean corrected baseline and does no beam interpolation. Row time
+is the mean 265 scan time. U Daly intensities use the Multiplier; static U keeps
+its Faraday mapping, even when its file records a Daly dead time.
+
+Five-sequence Pb uses two 30-scan baselines and cycles of 202/204/205/206/207
+(5/10/5/5/5 scans). The numeric-count methods have 19 cycles (630 scans) per block;
+the variable method has 21 cycles (690 scans). Both drop two histories, leaving
+17 and 19 exported rows respectively. A single method geometry table supplies
+the reader, decoder and reprocessing checks.
+The existing common-time interpolation applies. With adjacent Faradays one mass
+apart, Low3/Low2/Axial/High1–High6 occupy positions 1–9. A Faraday reads set mass
+plus position minus 3. Printed sequence labels can be misleading: the raw route
+compares every mass-compatible sequence/collector pair with each cached Faraday
+column at acquired settings and requires one unique match within 1e-4. Missing
+or ambiguous matches refuse. Provenance records the resolved assignments. A
+workbook-only dead-time edit leaves the Faradays fixed; changing their gains
+requires raw data to establish the collector assignment.
+
+U oxide columns retain each stored r18 family when only dead time changes. An
+explicit r18 change with multiple families refuses as ambiguous. Alpha's vendor
+constant is recovered from cached Alpha and the 0.00206 family and must be
+constant across finite cycles to 1e-9. Alpha and all FC ratios are then rebuilt.
+The new methods retain acquisition noise traces; expected sigma returns a clear
+unavailable result until their full noise Jacobians are validated.
+
+The instrument applies the Daly correction to exported values and records its
+setting. Raw Multiplier counts remain uncorrected. The true dead time cannot be
+found from sample runs: use a standard of known ratio measured over a range of
+intensities. A small beam change is roughly count rate × change in tau in seconds,
+as a relative fraction: 100,000 cps × 1 ns is about 0.01%.
+
+Run `PYTHONPATH=src python scripts/check_daly_routes.py FOLDER... --dead-time 40`
+for a read-only per-workbook comparison. Each route prints rows, invalid rows,
+maximum/median acquired-setting residuals, median percent changes of main ratios
+and warnings. A changed dead time also prints the largest absolute and relative
+difference between the workbook and raw routes across finite values.
 
 ## Two-sequence Pb investigation (desktop G1)
 

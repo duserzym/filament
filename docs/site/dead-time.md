@@ -19,6 +19,22 @@ We start with a recorded pulse, then compare two beams, then follow the ratio in
 
 The **baseline** is the signal measured away from an isotope peak, at a **half-mass** setting between integer isotope masses. A **gross** rate includes that background. A **net** rate has it subtracted. An inclusion **mask** marks which cycle values contribute to a ratio. **%SE** is the standard error of the mean as a percentage of that mean.
 
+Daly dead time is a per-run setting for Pb and U. The instrument applies the
+correction to exported workbook cycles and records the setting in the file;
+raw Multiplier counts are uncorrected. Filament can recalculate the supported
+four- and five-sequence Pb methods (including variable ratios) and U oxide 270–265 Daly methods (150, 225, 250 or 300
+ratios). Faraday U intensities are unaffected by this setting. Workbook changes
+are a cycle approximation; the raw route corrects each acquired scan. Saved
+column keys and selections stay stable. A single stopped terminal cycle remains
+missing after the other cycles agree; known terminal workbook copies are reported.
+Small constant baseline offsets are reported with their count and largest offset;
+15-scan baseline rejection may explain them. Raw values are retained.
+
+The true dead time cannot be determined from sample runs. Use a standard of known
+ratio over a range of intensities with the same detector and electronics. A small
+change gives a relative beam change of roughly count rate × change in tau (in
+seconds): at 100,000 cps, a 1 ns change is about 0.01%.
+
 ## A counter briefly goes blind
 
 A Daly detector converts an arriving ion into a pulse. The counter needs a short recovery interval after recording it. An ion arriving during that interval cannot be counted separately. A stronger beam puts more arrivals into these blind intervals.

@@ -12,12 +12,76 @@ import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from rawtims.reduction_params import ReductionParameters
 
 PB_METHOD = "Pb 205 Daly 150 ratios wo 208"
+PB202_METHOD = "Pb 202-205 Daly 160 ratios wo 208"
+PB202_VARIABLE_METHOD = "Pb 202-205 Daly variable ratios wo 208"
+
+
+class BlockGeometry(NamedTuple):
+    cycles: int
+    exported_rows: int
+
+    @property
+    def dropped_cycles(self):
+        return self.cycles - self.exported_rows
+
+
+DALY_BLOCK_GEOMETRY = {
+    PB202_METHOD: BlockGeometry(19, 17),
+    PB202_VARIABLE_METHOD: BlockGeometry(21, 19),
+    "U oxide 270-265_Daly_250 ratios": BlockGeometry(18, 15),
+    "U oxide 270-265_Daly_225 ratios": BlockGeometry(18, 15),
+    "U oxide 270-265_Daly_150 ratios": BlockGeometry(18, 15),
+    "U oxide 270-265_Daly_300 ratios": BlockGeometry(18, 15),
+}
+U_DALY_METHODS = tuple(m for m in DALY_BLOCK_GEOMETRY if m.startswith("U "))
+
+
+def daly_block_geometry(method):
+    # Preserve the previously supported numeric-count Pb family.
+    if re.fullmatch(r"Pb 202-205 Daly \d+ ratios wo 208", method or ""):
+        method = PB202_METHOD
+    return DALY_BLOCK_GEOMETRY.get(method)
+
+
+def is_pb202_method(method):
+    return method == PB202_VARIABLE_METHOD or re.fullmatch(r"Pb 202-205 Daly \d+ ratios wo 208", method or "") is not None
+
+
+def selected_ief(folder):
+    """Resolve operator method changes only from acquisition metadata."""
+    paths = sorted(folder.glob("*.ief"))
+    if len(paths) == 1:
+        return paths[0]
+    if len(paths) != 2:
+        raise _unsupported(folder.name, "missing or ambiguous .ief; acquisition metadata must name one of exactly two methods")
+    stems = set()
+    extern = folder / "_extern.inf"
+    if extern.is_file():
+        lines = extern.read_text(errors="replace").splitlines()
+        if lines:
+            match = re.search(r"Parameters for (.+)\.EXP", lines[0], re.I)
+            if match:
+                stems.add(re.split(r"[\\/]", match[1])[-1].strip('" '))
+    current = folder / "MLCURTXT.TXT"
+    if current.is_file():
+        for line in current.read_text(errors="replace").splitlines():
+            match = re.match(r"\s*MS File\s*=\s*(.+?)\s*$", line, re.I)
+            if match:
+                name = re.split(r"[\\/]", match[1])[-1].strip('" ')
+                stems.add(re.sub(r"\.(exp|ief)$", "", name, flags=re.I))
+    matches = [p for p in paths if p.stem.casefold() in {s.casefold() for s in stems}]
+    if len({s.casefold() for s in stems}) == 1 and len(matches) == 1:
+        return matches[0]
+    raise _unsupported(folder.name, "missing or ambiguous .ief; acquisition metadata must name one method")
+
+
 # Empirical bounds from KD33 z1/z2; Pb common-time rounding remains <1 ms.
 # U excludes the workbook's duplicated terminal row; raw uses the actual scan.
 PB_WORKBOOK_RTOL = 3e-6
@@ -68,8 +132,13 @@ def acquisition_config(folder):
 def input_hashes(folder):
     """Hashes of numerical source files, relative to the acquisition folder."""
     result = {}
-    for p in sorted(folder.iterdir()):
-        if p.name in ("_FUNC001.DAT", "_FUNC001.IDX", "_FUNC001.STS", "_AcqParams.000") or p.suffix.lower() in (".exp", ".ief", ".ipf"):
+    paths = sorted(folder.iterdir())
+    # Metadata participates numerically only when it selects between two IEFs.
+    # Preserve existing single-method session hashes.
+    iefs = [p for p in paths if p.suffix == ".ief"]
+    selectors = {"_extern.inf", "MLCURTXT.TXT"} if len(iefs) == 2 else set()
+    for p in paths:
+        if p.name in {"_FUNC001.DAT", "_FUNC001.IDX", "_FUNC001.STS", "_AcqParams.000"} | selectors or p.suffix.lower() in (".exp", ".ief", ".ipf"):
             digest = hashlib.sha256()
             with p.open("rb") as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -79,7 +148,12 @@ def input_hashes(folder):
 
 
 def rejection_mean(values, sigma=2.0, max_percent=5.0, *, return_keep=False):
-    """Reject all >sigma sample-SD outliers per pass, while prior loss <max%."""
+    """Reject all >sigma sample-SD outliers per pass, while prior loss <max%.
+
+    The limit stops the next pass; it does not cap the current pass. Thus one
+    rejected scan out of 15 (6.7%) is possible with a 5% limit. Keep this legacy
+    behavior for every method. Five scans cannot reject at two sample SDs.
+    """
     a = np.asarray(values, dtype=np.float64)
     if a.ndim == 1:
         a = a[:, None]
@@ -121,24 +195,61 @@ class DecodedAcquisition:
     hashes: dict[str, str]
     warnings: tuple[str, ...] = ()
     noise_trace: dict | None = None
+    incomplete_terminal: bool = False
+    last_baseline: np.ndarray | None = None
+    missing_terminal_row: bool = False
+    duplicate_terminal_row: bool = False
 
 
-def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> DecodedAcquisition:
+def _method_blocks(masses, baselines, sequences):
+    """Exactly (two baselines, one or more whole sequence repeats)+."""
+    pos = 0
+    while pos < len(masses):
+        if masses[pos:pos+2] != list(baselines):
+            return False
+        pos += 2
+        repeats = 0
+        while masses[pos:pos+len(sequences)] == list(sequences):
+            pos += len(sequences)
+            repeats += 1
+        if not repeats:
+            return False
+    return pos > 0
+
+
+def decode_raw(folder, params: ReductionParameters, *, capture_noise=False, allow_partial_pb=False) -> DecodedAcquisition:
     folder = Path(folder)
-    iefs = sorted(folder.glob("*.ief"))
-    method = iefs[0].stem if len(iefs) == 1 else folder.name
-    if len(iefs) != 1:
-        raise _unsupported(method, "missing or ambiguous .ief")
-    text = iefs[0].read_text(errors="replace")
-    masses = [float(v) for v in re.findall(r"^SET_MAGNET,([\d.]+)", text, re.MULTILINE)]
+    ief = selected_ief(folder)
+    method = ief.stem
+    text = ief.read_text(errors="replace")
+    if method in U_DALY_METHODS or is_pb202_method(method):
+        # Do not silently omit malformed commands or parse a numeric prefix
+        # (e.g. 270oops) as a supported mass in the new strict grammar.
+        try:
+            commands = [line.split(",") for line in text.splitlines() if line.startswith("SET_MAGNET")]
+            if any(parts[0] != "SET_MAGNET" for parts in commands):
+                raise ValueError("invalid magnet command")
+            masses = [float(parts[1]) for parts in commands]
+        except (ValueError, IndexError) as error:
+            raise _unsupported(method, "malformed method/peak-hop structure") from error
+    else:
+        masses = [float(v) for v in re.findall(r"^SET_MAGNET,([\d.]+)", text, re.MULTILINE)]
     if method == PB_METHOD and masses[:6] == [203.5, 204.5, 204, 205, 206, 207]:
         element, baseline_masses, sequences, counts = "Pb", (203.5, 204.5), (204, 205, 206, 207), (10, 5, 5, 5)
-    elif masses[:3] == [269.5, 270.5, 270] and set(masses) == {269.5, 270.5, 270}:
+    elif is_pb202_method(method) and _method_blocks(masses, (203.5, 204.5), (202, 204, 205, 206, 207)):
+        element, baseline_masses, sequences, counts = "Pb", (203.5, 204.5), (202, 204, 205, 206, 207), (5, 10, 5, 5, 5)
+    elif method in U_DALY_METHODS and _method_blocks(masses, (264.5, 265.5), (265, 267, 270)):
+        element, baseline_masses, sequences, counts = "U", (264.5, 265.5), (265, 267, 270), (5, 5, 5)
+    elif (method not in U_DALY_METHODS and not is_pb202_method(method) and
+          masses[:3] == [269.5, 270.5, 270] and set(masses) == {269.5, 270.5, 270}):
         element, baseline_masses, sequences, counts = "U", (269.5, 270.5), (270,), (10,)
     elif masses[:4] == [203.5, 204.5, 204, 205]:
         raise _unsupported(method, "two-sequence Pb averaging/corrections are not validated to 3 ppm; use the workbook route")
     else:
-        raise _unsupported(method, "only four-sequence Pb Daly and static U Faraday are decoded")
+        raise _unsupported(method, "unverified method/peak-hop structure; only validated Pb Daly, U Daly and static U Faraday are decoded")
+    u_daly = method in U_DALY_METHODS
+    geometry = daly_block_geometry(method)
+    dropped_cycles = geometry.dropped_cycles if geometry else (2 if element == "Pb" else 0)
     # The validated acquisition duration is 1 second. Refuse an unverified normalization.
     durations = re.findall(r"^INTEGRATE,\d+,([\d.]+)", text, re.MULTILINE)
     if not durations or any(float(v) != 1000 for v in durations):
@@ -178,9 +289,11 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
     config, _ipf = acquisition_config(folder)
     mapping = config.get("CollectorMapping", {})
     collectors = tuple(c for c in params.faraday_gains if int(mapping.get(c, -1)) > 0)
-    if element == "Pb":
+    if element == "Pb" or u_daly:
+        if int(mapping.get("Multiplier", -1)) <= 0:
+            raise _unsupported(method, "missing Multiplier collector mapping")
         collectors += ("Multiplier",)
-    required = ("High1", "High2", "Axial", "Multiplier") if element == "Pb" else ("Low3", "Low2", "Axial")
+    required = ("High1", "High2", "Axial", "Multiplier") if element == "Pb" else (("Multiplier",) if u_daly else ("Low3", "Low2", "Axial"))
     if not set(required) <= set(collectors):
         raise _unsupported(method, "missing collector mapping/gains")
     channels = [int(mapping[c]) for c in collectors]
@@ -193,7 +306,7 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
     for j, c in enumerate(collectors):
         if c == "Multiplier":
             if params.daly_dead_time_ns is None:
-                raise ValueError("raw Pb requires daly_dead_time_ns")
+                raise ValueError("raw Daly requires daly_dead_time_ns")
             values[:, j] = (dead_time(values[:, j], params.daly_dead_time_ns) if params.correct_dead_time else values[:, j]) * params.multiplier_gain
         else:
             gain = params.faraday_gains[c] if params.apply_faraday_gains else 1.0
@@ -211,6 +324,8 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
     stops = np.r_[starts[1:], n]
     output, baselines, times, blocks = [], [], [], []
     warnings = []
+    incomplete_terminal = False
+    last_baseline = None
     rejection = params.integration_rejection
     averages, operators, baseline_groups = [], [], []
     def avg(x, start):
@@ -222,9 +337,13 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
     for block_no, (start, stop) in enumerate(zip(starts, stops), 1):
         pos = int(start)
         mass_offset = mass[pos] - baseline_masses[0]
-        if stop == n and stop-start <= 60 and np.all(np.minimum(np.abs(mass[start:stop] - baseline_masses[0] - mass_offset),
-                                                                              np.abs(mass[start:stop] - baseline_masses[1] - mass_offset)) < 0.05):
+        baseline_only = stop == n and stop-start <= 60 and np.all(np.minimum(
+            np.abs(mass[start:stop] - baseline_masses[0] - mass_offset),
+            np.abs(mass[start:stop] - baseline_masses[1] - mass_offset)) < 0.05)
+        complete_daly_baselines = (u_daly or element == "Pb") and stop-start == (30 if u_daly else 60)
+        if baseline_only and not complete_daly_baselines:
             warnings.append("incomplete terminal baseline-only block ignored; it has no exported cycle rows")
+            incomplete_terminal = u_daly or element == "Pb"
             break
         baseline_values = []
         baseline_ids = []
@@ -232,12 +351,14 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
             end = pos
             while end < stop and abs(mass[end] - expected - mass_offset) < 0.05:
                 end += 1
-            if end - pos != 30:
-                raise _unsupported(method, "expected two 30-scan baselines per block")
+            baseline_count = 15 if u_daly else 30
+            if end - pos != baseline_count:
+                raise _unsupported(method, f"expected two {baseline_count}-scan baselines per block")
             baseline_ids.append(len(averages))
             baseline_values.append(avg(values[pos:end], pos))
             pos = end
         baseline = np.mean(baseline_values, axis=0) if params.apply_baselines else np.zeros(len(collectors))
+        last_baseline = baseline
         baseline_groups.append(baseline_ids)
         yy, tt, ids = [], [], []
         while pos + sum(counts) <= stop:
@@ -252,21 +373,39 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
             yy.append(cy)
             tt.append(ct)
             ids.append(ci)
-        if element == "U" and stop == n and pos < stop and np.all(np.abs(mass[pos:stop] - sequences[0] - mass_offset) < 0.05):
+        if element == "U" and not u_daly and stop == n and pos < stop and np.all(np.abs(mass[pos:stop] - sequences[0] - mass_offset) < 0.05):
             warnings.append(f"partial terminal U integration: {stop-pos}/10 acquisitions; reduced the acquired scans")
             ids.append([len(averages)])
             yy.append([avg(values[pos:stop], pos)])
             tt.append([a[pos:stop, 0, 1].astype(float).mean()])
             pos = stop
         if pos != stop:
-            raise _unsupported(method, "incomplete terminal integration; row correspondence unverified")
+            expected_tail = np.repeat(sequences, counts)[:stop-pos]
+            valid_tail = stop == n and len(expected_tail) == stop-pos and np.all(np.abs(mass[pos:stop] - expected_tail - mass_offset) < 0.05)
+            if not valid_tail or not (u_daly or (element == "Pb" and allow_partial_pb)):
+                raise _unsupported(method, "incomplete terminal integration; row correspondence unverified")
+            incomplete_terminal = True
+            if u_daly:
+                warnings.append("partial terminal U Daly cycle lacks a complete acquisition")
+                yy.append(np.full((len(sequences), len(collectors)), np.nan))
+                tt.append([a[pos:min(pos+counts[0], stop), 0, 1].astype(float).mean()] * len(sequences))
+                ids.append([None] * len(sequences))
+            else:
+                warnings.append("partial terminal Pb cycle ignored after acquired-setting workbook verification")
+        if (u_daly or element == "Pb") and stop == n and len(yy) <= dropped_cycles:
+            incomplete_terminal = True
+            warnings.append(f"stopped within {'U Daly' if u_daly else 'Pb'} baselines/precycles; this block has no exported cycle rows")
+        if geometry:
+            limit = geometry.cycles
+            if len(yy) > limit or (stop != n and len(yy) != limit):
+                raise _unsupported(method, f"expected at most {limit} cycles per block")
         yy, tt = np.asarray(yy), np.asarray(tt)
         # Pb always drops the first two precycles to preserve saved row keys,
         # including when BI is disabled or its history is shortened.
-        for k in range(2 if element == "Pb" else 0, len(yy)):
+        for k in range(dropped_cycles, len(yy)):
             t0 = (tt[k-2, 0] + tt[k, -1]) / 2 if element == "Pb" else tt[k, 0]
             y = yy[k]
-            op = [[(ids[k][s], 1.0)] for s in range(len(sequences))]
+            op = [[(ids[k][s], 1.0)] if ids[k][s] is not None else [] for s in range(len(sequences))]
             if params.beam_interpolation.enabled:
                 h = params.beam_interpolation.history_cycles
                 if element != "Pb":
@@ -290,5 +429,7 @@ def decode_raw(folder, params: ReductionParameters, *, capture_noise=False) -> D
     trace = None if not capture_noise else {"raw": raw_values, "corrected": values,
             "integration_s": 1.0, "averages": averages, "operators": operators,
             "baseline_groups": baseline_groups}
-    return DecodedAcquisition(method, element, np.asarray(output), np.asarray(baselines), collectors,
-                              np.asarray(times), np.asarray(blocks), input_hashes(folder), tuple(warnings), trace)
+    return DecodedAcquisition(method, element, np.asarray(output).reshape(-1, len(sequences), len(collectors)),
+                              np.asarray(baselines).reshape(-1, len(collectors)), collectors,
+                              np.asarray(times), np.asarray(blocks), input_hashes(folder), tuple(warnings), trace,
+                              incomplete_terminal, last_baseline)

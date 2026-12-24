@@ -53,11 +53,13 @@ An approval covers a particular revision hash, not a moving fraction record.
 ## Recalculate without overwriting evidence (built locally; database flow proposed)
 
 A dead-time edit creates a new parameter hash and reduction revision. It invalidates
-cached Pb intensity/functions, ratio statistics/correlations, the fraction contract
-row and every dependent date/report. U acquisition reduction remains reusable when
-only Pb dead time changes; the paired contract row and age calculation still acquire
-new revisions. A mask change invalidates the affected statistics and dates, without
-changing acquisition decoding. A tracer, blank, fractionation, common-Pb, Th/U or
+cached intensity/functions and ratio statistics/correlations for that Daly run,
+Pb or U, plus the fraction contract row and every dependent date/report. Other
+runs retain their own dead times. A U Faraday run may record a dead time, but
+changing it has no numerical effect. History, sessions and publication parameters
+keep the acquired value, requested value and chosen raw/workbook route. The paired
+contract row and age calculation acquire new revisions. A mask change invalidates
+the affected statistics and dates, without changing acquisition decoding. A tracer, blank, fractionation, common-Pb, Th/U or
 physical-constant edit invalidates age results, while measured ratios remain valid.
 Changing grain/spot identity invalidates the linking/review context, even if numerical
 results stay the same. Previous approvals remain historical; derived drafts cannot
@@ -88,3 +90,10 @@ Cache derived arrays by input + engine hash and evict/recompute them independent
 irreplaceable raw blobs. Authorization applies to each lab's manifests and references,
 including deduplicated data. No server, schema migration or remote write is part of
 this phase.
+
+The instrument applies the Daly dead-time correction to its exported cycles and
+records the setting in the file; stored raw Multiplier counts are uncorrected.
+Sample runs cannot determine the true dead time. Measure a standard of known
+ratio over a range of intensities with the same detector and electronics. For a
+small change in tau (seconds), a beam changes by roughly count rate × change in
+tau, as a relative fraction (100,000 cps × 1 ns is about 0.01%).

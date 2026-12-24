@@ -179,7 +179,7 @@ def as_acquired(run_source) -> ReductionParameters:
 
 def capture_acquired(book, ctrl, functions, path):
     """Capture numeric defaults while the workbook is open; no acquisition data read."""
-    from rawtims.readers.ionvantage_raw import acquisition_config, raw_folder
+    from rawtims.readers.ionvantage_raw import U_DALY_METHODS, acquisition_config, is_pb202_method, raw_folder
     gains, resistors, dt, multiplier_gain = {}, {}, None, 1.0
     if "TUNING" in book.sheet_names():
         sheet = book.sheet_by_name("TUNING")
@@ -211,10 +211,15 @@ def capture_acquired(book, ctrl, functions, path):
     def flag(key, fallback):
         return str(corrections.get(key, fallback)).lower() in ("true", "1", "1.0")
     r18 = {f.metadata["oxide_r18"] for f in functions if "oxide_r18" in f.metadata}
+    method = ctrl.get("Method Name")
+    beam_enabled = bool(ctrl.get("Beam Interpolation (BI)", False))
+    if method in U_DALY_METHODS or is_pb202_method(method):
+        # Acquiring interpolation precycles does not imply applying BI.
+        beam_enabled = flag("ApplyBeamInterpolation", False if method in U_DALY_METHODS else beam_enabled)
     return ReductionParameters(
         daly_dead_time_ns=dt, faraday_gains=gains, faraday_resistors_ohm=resistors,
         multiplier_gain=multiplier_gain,
-        beam_interpolation=BeamInterpolation(bool(ctrl.get("Beam Interpolation (BI)", False)), int(ctrl.get("No. BI History Cycles", 3))),
+        beam_interpolation=BeamInterpolation(beam_enabled, int(ctrl.get("No. BI History Cycles", 3))),
         integration_rejection=IntegrationRejection(float(corrections.get("ECESDSigmaFilter", ctrl.get("Sigma Level", 2))),
                                                   float(corrections.get("ECEMaxDataReject", ctrl.get("Rejection %", 5)))),
         apply_baselines=flag("ApplyBaselines", ctrl.get("Apply Baselines", True)),

@@ -309,6 +309,12 @@ def compute_expected_sigma(analysis, noise_inputs=None):
     if run.provenance.get("reduction_parameters_sha256") != p.sha256:
         result.reason = "reduction parameters differ from the decoded acquisition provenance"
         return result
+    # These geometries have verified reduction algebra, but their full noise
+    # Jacobians (including vendor Alpha/FC) have not yet been validated.
+    from rawtims.readers.ionvantage_raw import U_DALY_METHODS, is_pb202_method
+    if run.metadata.method in U_DALY_METHODS or is_pb202_method(run.metadata.method):
+        result.reason = "expected sigma unavailable: acquisition-noise Jacobians for this Daly method are not validated"
+        return result
     noise = noise_inputs if noise_inputs is not None else run.provenance.get("expected_sigma_inputs", {})
     noise = noise if isinstance(noise, NoiseInputs) else NoiseInputs(**noise)
     d = run.decoded_acquisition

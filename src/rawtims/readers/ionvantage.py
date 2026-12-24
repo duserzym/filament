@@ -169,6 +169,14 @@ def read_ionvantage(path: str | os.PathLike[str], data: bytes | None = None) -> 
     method_cycles = to_int(ctrl.get("Cycles per Block"))
     beam_interpolation = _truthy(ctrl.get("Beam Interpolation (BI)"))
     cycles_per_block = None if method_cycles is None else method_cycles + (1 if beam_interpolation else 0)
+    from rawtims.readers.ionvantage_raw import daly_block_geometry
+    method = _text(ctrl.get("Method Name"))
+    geometry = daly_block_geometry(method)
+    if geometry:
+        # These methods have verified exported geometry; CTRL may describe
+        # acquisition histories rather than the number of exported rows.
+        cycles_per_block = geometry.exported_rows
+        beam_interpolation = acquired.beam_interpolation.enabled
     blocks = to_int(ctrl.get("Number of Blocks"))
     error_message = _text(ctrl.get("IsoWorks Error Message"))
     complete, stopped_early = completion(len(cycle), blocks, cycles_per_block)
@@ -190,7 +198,7 @@ def read_ionvantage(path: str | os.PathLike[str], data: bytes | None = None) -> 
     metadata = RunMetadata(
         sample_id=_text(ctrl.get("Sample Name (ID)")) or _text(ctrl.get("Sample ID")),
         serial=_text(ctrl.get("Serial Number")),
-        method=_text(ctrl.get("Method Name")),
+        method=method,
         instrument=None,
         software="IonVantage",
         analysis_start=parse_instrument_datetime(start_raw),
