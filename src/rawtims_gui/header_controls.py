@@ -1,4 +1,4 @@
-"""Flat 1.5 px line-icon buttons for filament card headers."""
+"""Flat 1.5 px line-icon buttons for card headers."""
 
 from __future__ import annotations
 
