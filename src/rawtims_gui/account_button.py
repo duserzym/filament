@@ -250,6 +250,11 @@ class AccountButton(QtWidgets.QToolButton):
     def _label_metrics(self) -> QtGui.QFontMetricsF:
         return QtGui.QFontMetricsF(self._label_font())
 
+    def _app_palette(self) -> QtGui.QPalette:
+        """Return the application palette; a stylesheet can overwrite the widget's own roles."""
+        app = QtWidgets.QApplication.instance()
+        return QtGui.QPalette(app.palette()) if app is not None else self.palette()
+
     def _is_dark(self, palette: QtGui.QPalette) -> bool:
         return palette.color(QtGui.QPalette.ColorRole.Window).lightnessF() < 0.5
 
@@ -342,7 +347,7 @@ class AccountButton(QtWidgets.QToolButton):
     # -- painting helpers ---------------------------------------------------
 
     def _paint_full(self, painter: QtGui.QPainter) -> None:
-        palette = self.palette()
+        palette = self._app_palette()
         dark = self._is_dark(palette)
         fill, border, ink, focus_color = self._chrome_colors(palette, dark, compact=False)
 
@@ -413,7 +418,7 @@ class AccountButton(QtWidgets.QToolButton):
         )
 
     def _paint_compact(self, painter: QtGui.QPainter) -> None:
-        palette = self.palette()
+        palette = self._app_palette()
         dark = self._is_dark(palette)
         fill, border, ink, focus_color = self._chrome_colors(palette, dark, compact=True)
 
