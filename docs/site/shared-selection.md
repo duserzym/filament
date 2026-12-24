@@ -104,6 +104,8 @@ If an action would split the strict group, filament refuses it with a clear mess
 
 ## Opening old projects and Tripoli `.trip` files
 
+Tripoli imports check the exact source workbook's cycle values. The per-cycle `Alpha` diagnostic alone may be negative in the workbook and zero in the project: Tripoli cannot preserve negative diagnostic values because it uses their sign for rejection. The workbook's Alpha is retained, zero does not reject a cycle, and the import history notes the unavailable rejection sign. All other values and row correspondence remain checked as before, including isotope and oxide-corrected ratios.
+
 When you open an older filament session or a Tripoli `.trip` file:
 
 - **Strict group already matches:** the project opens as normal editable work. Any loose mismatches stay as saved and are flagged.
