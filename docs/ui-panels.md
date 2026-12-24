@@ -92,9 +92,10 @@ build imports; the engine does not import it.
 
 ## Review layout G1b
 
-The wall uses one 34 px toolbar: workflow/fractions handle, naturally sorted
-run picker, Ratios / Intensities / Table, Functions, Options, Undo/Redo,
-Focus, run information/warnings and ⋯. Secondary groups move into content-sized
+The three cards share a top edge and fill the work area, with no toolbar above
+them. The centre card starts with a 34 px header: naturally sorted run picker,
+Ratios / Intensities / Table / Distributions, Functions, Options, Undo/Redo,
+run information/warnings, Focus and ⋯. Secondary groups move into content-sized
 submenus under ⋯ when they do not fit; they retain their original widgets and
 actions. Options contains global scale/fit/shared-mask and mouse-mode controls.
 Warnings stay in reach as a compact count, with full details in Run info.
@@ -118,7 +119,9 @@ Arrow/Home/End keys navigate the strip. Existing point/box/⌘/Shift gestures,
 Delete, B, Esc and Undo/Redo remain available.
 
 The workflow/fractions rail starts visible, including when opening a run or
-session. An explicit **☰** hide is remembered across restarts; **View › Reset
+session. The quiet **« Collapse** control at its bottom hides it; the narrow
+unfold handle remains available outside Focus too. This choice is remembered
+across restarts; **View › Reset
 Layout** shows it again. Old rail visibility preferences reset once because the
 previous hidden default could not be distinguished from an intentional hide.
 
@@ -129,12 +132,21 @@ already collapsed inspector. Focus geometry is transient and cannot overwrite
 the normal panel preferences. Focus itself is a viewer setting. Maximise also
 folds an open rail, and restores rail/Focus handles on return.
 
+The inspector's aligned 34 px header holds collapse, version/update and account
+controls, with account at the top right. Its 30 px collapsed strip retains expand,
+account initials, update status and S/R/C/E controls. Plot maximisation moves the
+update/account group into the visible centre header and restores it afterwards.
+Pb composition has the same controls at its header's top right; classic keeps
+account beside update in its work-card header. Sign in opens the existing database
+connection dialog; a cached sign-in is checked in the background during normal
+interactive startup, and offline or expired connections are labelled explicitly.
+
 The inspector retains Stats / Rules / Corrections / Export, including staged
 Reduction and Run info under Corrections. It defaults to 300 px, resizes with
 the remembered splitter, and collapses to 30 px. Run info and workflow links
 unfold it when needed. Rules preview/Apply and Reduction Apply/diff are unchanged.
 Table remains a full-area view: a permanently open drawer would reduce every
-plot's height, while the toolbar and Cmd/Ctrl+3 already provide immediate access.
+plot's height, while the card header and Cmd/Ctrl+3 already provide immediate access.
 Stacked is the default and scrolls vertically as needed. With the rail and
 inspector open, Auto-fit uses one readable plot column at 1280 px and two at
 1440 px. At 1024 px it keeps one column even with the inspector collapsed;
@@ -168,7 +180,7 @@ highlight flagged blocks in amber and carry numeric spread/drift/two-cluster
 tooltips; stacked layout also keeps its labeled **Shared** block bar pinned below
 the viewport. Flags alone never change inclusion.
 
-**Distributions** (View menu / Ctrl+4, or the toolbar segment) opens one ratio.
+**Distributions** (View menu / Ctrl+4, or the card-header segment) opens one ratio.
 Back returns to the wall; the picker and previous/next buttons navigate ratios,
 paired with a Pass/Attention/Unavailable status chip. Inside the upper card, the
 cycle plot and whole-run histogram/KDE share y coordinates, with a single-line

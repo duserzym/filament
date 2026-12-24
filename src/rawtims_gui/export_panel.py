@@ -135,6 +135,9 @@ class ExportPanel(QtWidgets.QWidget):
     saveTablesRequested = QtCore.Signal()
     sendRequested = QtCore.Signal()
     ageCommandEdited = QtCore.Signal(str)
+    databaseStateChanged = QtCore.Signal()
+    databaseInteractionStarted = QtCore.Signal()
+    databaseInteractionFinished = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -512,8 +515,10 @@ class ExportPanel(QtWidgets.QWidget):
             text += "\n" + "\n".join(database_link_warnings(self.fraction))
         self.database_detail.setText(text.strip())
         self.database_detail.setVisible(bool(text.strip()))
+        self.databaseStateChanged.emit()
 
     def connect_database(self):
+        self.databaseInteractionStarted.emit()
         server = self.database_settings.value("database/server", "", type=str)
         dialog = ConnectDialog(server, self, current_client=self.database_client)
         self._database_dialog = dialog
@@ -524,6 +529,7 @@ class ExportPanel(QtWidgets.QWidget):
             from rawtims.upbdb import remember_connection
             remember_connection(dialog.client.server)
         self._refresh_database()
+        self.databaseInteractionFinished.emit()
         return dialog
 
     def link_database(self):
@@ -546,6 +552,7 @@ class ExportPanel(QtWidgets.QWidget):
     def signout_database(self):
         if self.database_client is None or self._database_workers:
             return
+        self.databaseInteractionStarted.emit()
         worker = FunctionWorker(self.database_client.logout)
         worker.signals.succeeded.connect(self._database_signed_out)
         worker.signals.failed.connect(self._database_signout_failed)
@@ -566,6 +573,7 @@ class ExportPanel(QtWidgets.QWidget):
     def _database_worker_done(self):
         self._database_workers.clear()
         self._refresh_database()
+        self.databaseInteractionFinished.emit()
 
     def _fill_fractions(self, statuses: list[tuple[Fraction, str, list[str]]]) -> None:
         from rawtims_gui.studio.theme import active_theme

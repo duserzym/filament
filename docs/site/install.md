@@ -17,8 +17,9 @@ No database connection is required for file-based review.
 
 ## Updates
 
-The circular-arrows toolbar button opens the update popover; the version chip
-opens update settings. Installed apps check stable releases in the background
+The version and circular-arrows control in the card header opens update settings
+and actions. The collapsed inspector retains its update icon and badge.
+Installed apps check stable releases in the background
 and verify signatures before replacement. A source checkout offers the download
 page. Save your session before restarting to update.
 

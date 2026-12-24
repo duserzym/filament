@@ -174,13 +174,16 @@ def test_window_update_controls_fit(app, qt_settings_folder, monkeypatch, theme,
         assert window.check_updates_button.accessibleName() == "Check for updates"
         assert window.check_updates_button.text() == f"v{branding.VERSION}"
         assert window.findChild(QtWidgets.QToolButton, "VersionChip") is None
-        assert window.update_controls.layout().count() == 1
+        assert window.update_controls.layout().count() == 2
+        assert window.update_controls.layout().itemAt(0).widget() is window.check_updates_button
+        assert window.update_controls.layout().itemAt(1).widget() is window.account_button
+        assert window.account_button.isVisibleTo(window)
         geometry = window.check_updates_button.geometry()
         for status in ("none", "available"):
             window.updater.stateChanged.emit(UpdateState(status, info={"version": "9.0.0"}))
             app.processEvents()
             assert window.check_updates_button.geometry() == geometry
-            for widget in (window.check_updates_button, window.update_controls):
+            for widget in (window.check_updates_button, window.account_button, window.update_controls):
                 rect = QtCore.QRect(widget.mapTo(window, QtCore.QPoint()), widget.size())
                 assert window.rect().contains(rect)
                 assert widget.visibleRegion().boundingRect() == widget.rect()

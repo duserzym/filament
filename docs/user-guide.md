@@ -75,7 +75,7 @@ substitute a similarly named acquisition.
 
 ## Review the plots
 
-Choose **Ratios**, **Intensities**, **Table**, or **Distributions** in the top bar. Use **Functions** to
+Choose **Ratios**, **Intensities**, **Table**, or **Distributions** in the centre card header. Use **Functions** to
 choose what you plot. Ratio headers show mean, 1σ % SE, accepted count and spread
 relative to expected noise, with its 95% verdict or an unavailable reason. The
 Stats inspector still gives the empirical block MSWD. Filled points are used; hollow red points are excluded; crosses are invalid.
@@ -93,8 +93,8 @@ Light is the default. Choose **View > Theme > Dark** for dark mode or
 **View > Theme > System** to follow the operating system. Existing automatic
 theme preferences reset to light once; an explicit dark choice is retained.
 Ratios / Intensities / Table / Distributions form a segmented view switch; inspector tabs use an
-underline, and the numbered workflow rail connects the existing steps. Undo,
-Redo and Reset keep their short text labels, with the full action as tooltip and
+underline, and the numbered workflow rail connects the existing steps. Undo and
+Redo use quiet header icons; Reset keeps its short label, with the full action as tooltip and
 accessible name. **Save contract CSV…** is the filled primary action in Export.
 
 Plot colours follow legacy Tripoli independently of the interface accent: black
@@ -106,9 +106,17 @@ verified sources and accessibility details.
 
 Use **ln** for a plot's log scale, **↕** to fit its vertical range, and **⤢** to
 maximise it. Drag the inspector splitter to resize it. The workflow and fractions
-panel starts visible. Use **☰** to hide or show it; your choice is remembered
+panel starts visible. Use **« Collapse** at its bottom to hide it and the narrow
+unfold handle to show it; your choice is remembered
 across restarts. **View → Reset Layout** shows it again. **Focus** (⌘⇧F) folds
 both side panels; click it again to restore their previous visibility.
+
+Version/update and your name or **Sign in** stay at the inspector's top right.
+Its collapsed strip keeps account initials and an update icon with a badge.
+Maximising a plot moves these controls into the centre header; Pb composition
+keeps them in its own header. Offline and expired sign-ins are labelled explicitly.
+Click the account to open the connection dialog, also available from **Database**
+and the **Export** tab's **Connect…** button.
 
 ![Plot-first review wall](guide/review-wall.png)
 
@@ -212,7 +220,7 @@ they demonstrate the UI, not instrument calibration or model validation.
 
 ## Check acquisition information
 
-Choose **Run info** in the top bar, or **Corrections → Run info**. Read the method,
+Choose the **Run info** icon in the centre card header (or its **⋯** menu), or **Corrections → Run info**. Read the method,
 source, acquisition settings and current route before changing parameters.
 
 ![Run information](guide/run-info.png)

@@ -64,6 +64,12 @@ def test_rare_actions_keep_text_and_full_names(window):
     for button, action in ((window.undo_button, window.undo_action),
                            (window.redo_button, window.redo_action),
                            (window.reset_button, window.reset_analysis_action)):
+        if window.layout_name == 'wall' and button in (window.undo_button, window.redo_button):
+            assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
+            assert button.defaultAction() is action
+            assert button.accessibleName() == action.text().replace('&', '')
+            assert button.accessibleName() in button.toolTip()
+            continue
         assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonTextOnly
         assert button.accessibleName() == action.text().replace('&', '')
         assert button.toolTip() == action.toolTip()

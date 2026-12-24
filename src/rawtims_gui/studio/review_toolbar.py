@@ -4,6 +4,7 @@ Controls move into content-sized overflow submenus; actions and widget state
 remain the same objects at every width. No upstream imports.
 """
 from PySide6 import QtCore, QtWidgets
+from rawtims_gui.header_controls import HeaderIconButton
 
 
 class ReviewToolbar(QtWidgets.QWidget):
@@ -65,8 +66,9 @@ class ReviewToolbar(QtWidgets.QWidget):
         popup.menuAction().setVisible(False)
         for button in ([widget] if isinstance(widget, QtWidgets.QToolButton) else
                        widget.findChildren(QtWidgets.QToolButton)):
-            self._style_button(button)
-            button.setFixedHeight(26)
+            if not isinstance(button, HeaderIconButton):
+                self._style_button(button)
+                button.setFixedHeight(26)
         self.row.insertWidget(self.row.count()-1, widget)
         self._order.append(widget)
         self.entries.append((widget, popup, content, priority))

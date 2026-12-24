@@ -11,8 +11,9 @@ from rawtims_gui.plot_palette import plot_palette
 from rawtims_gui.plots import PlotWall, format_number
 from rawtims_gui.studio.naming import natural_sort_key
 from rawtims_gui.studio.review_toolbar import ReviewToolbar
+from rawtims_gui.header_controls import HeaderIconButton
 from rawtims_gui.studio.splitters import StudioSplitter, _SplitterHandle
-from rawtims_gui.studio.theme import active_theme, theme_color
+from rawtims_gui.studio.theme import NeumorphicFrame, active_theme, theme_color
 from rawtims_gui.studio.widgets import (
     ElidedLabel,
     SegmentButton,
@@ -791,11 +792,12 @@ def reduced_motion(widget):
     return disabled or not widget.style().styleHint(QtWidgets.QStyle.StyleHint.SH_Widget_Animate, None, widget)
 
 
-class CollapsiblePanel(QtWidgets.QWidget):
+class CollapsiblePanel(NeumorphicFrame):
     panel_size = INSPECTOR_SIZE
 
-    def __init__(self, content, settings):
+    def __init__(self, content, settings, owner):
         super().__init__()
+        self.owner = owner
         self.content, self.settings = content, settings
         self.default = self.panel_size.default.width()
         self.maximum = self.panel_size.maximum.width()
@@ -806,12 +808,24 @@ class CollapsiblePanel(QtWidgets.QWidget):
         self.setMinimumWidth(30)
         self.setMaximumWidth(30 if self.collapsed else self.maximum)
         box = QtWidgets.QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
+        box.setContentsMargins(4, 4, 4, 2)
         box.setSpacing(0)
-        self.button = tool('‹' if self.collapsed else 'Inspector ›', 'Collapse / expand inspector (⌘/Ctrl+Shift+I)', self.toggle)
-        self.button.setFixedHeight(22)
-        self.button.setStyleSheet('QToolButton { padding: 0 4px; min-width: 0; min-height: 20px; max-height: 20px; }')
-        box.addWidget(self.button)
+        self.header = QtWidgets.QWidget()
+        self.header.setFixedHeight(34)
+        self.header_row = QtWidgets.QHBoxLayout(self.header)
+        self.header_row.setContentsMargins(1, 0, 1, 0)
+        self.header_row.setSpacing(0)
+        self.button = HeaderIconButton('expand-right' if self.collapsed else 'collapse-right',
+                                       'Collapse / expand inspector (⌘/Ctrl+Shift+I)', self.toggle)
+        self.header_row.addWidget(self.button)
+        self.button.installEventFilter(self)
+        self._mouse_activated = False
+        self.header_row.addStretch(1)
+        box.addWidget(self.header)
+        self.compact_controls = QtWidgets.QWidget()
+        compact_row = QtWidgets.QVBoxLayout(self.compact_controls)
+        compact_row.setContentsMargins(2, 0, 2, 0)
+        box.addWidget(self.compact_controls)
         box.addWidget(content, 1)
         self.tabs = QtWidgets.QWidget()
         tabs = QtWidgets.QVBoxLayout(self.tabs)
@@ -830,6 +844,14 @@ class CollapsiblePanel(QtWidgets.QWidget):
         self.animation.finished.connect(self._finished)
         self.content.setVisible(not self.collapsed)
         self.tabs.setVisible(self.collapsed)
+        self.place_header_controls()
+
+    def place_header_controls(self):
+        self.setContentsMargins(*((0, 0, 0, 0) if self.collapsed else (7, 7, 7, 7)))
+        self.layout().setContentsMargins(*((0, 0, 0, 0) if self.collapsed else (4, 4, 4, 2)))
+        self.compact_controls.setVisible(self.collapsed)
+        self.owner.place_header_controls(self.compact_controls.layout() if self.collapsed
+                                         else self.header_row, compact=self.collapsed)
 
     def _resize(self, width):
         splitter = self.parentWidget()
@@ -848,7 +870,16 @@ class CollapsiblePanel(QtWidgets.QWidget):
             self.parentWidget().save()
 
     def toggle(self):
-        self.set_collapsed(not self.collapsed, animate=bool(getattr(self.sender(), 'mouse_activated', False)))
+        self.set_collapsed(not self.collapsed, animate=self._mouse_activated)
+        self._mouse_activated = False
+
+    def eventFilter(self, watched, event):
+        if watched is self.button:
+            if event.type() == QtCore.QEvent.Type.MouseButtonPress:
+                self._mouse_activated = True
+            elif event.type() == QtCore.QEvent.Type.KeyPress:
+                self._mouse_activated = False
+        return super().eventFilter(watched, event)
 
     def set_collapsed(self, collapsed, *, animate=True, persist=True):
         self.animation.stop()
@@ -860,7 +891,10 @@ class CollapsiblePanel(QtWidgets.QWidget):
         self.collapsed = collapsed
         if persist:
             self.settings.setValue(self.key, collapsed)
-        self.button.setText('‹' if collapsed else 'Inspector ›')
+        self.button.set_kind('expand-right' if collapsed else 'collapse-right')
+        shell = getattr(self.owner, 'review_shell', None)
+        if shell is None or not shell.outer_maximised:
+            self.place_header_controls()
         self.content.setVisible(not collapsed)
         self.tabs.setVisible(False)
         self.setMinimumWidth(30)
@@ -890,16 +924,17 @@ class ReviewShell(QtWidgets.QWidget):
         self.toolbar = ReviewToolbar()
         self.toolbar.setFixedHeight(34)
         self.rail = old_rail
-        self.rail_button = tool('☰', 'Fractions and workflow', self.toggle_rail)
-        self.rail_button.setFixedWidth(26)
-        self.toolbar.add_control(self.rail_button, 'Workflow', -10)
+        self.rail_button = tool('« Collapse', 'Collapse workflow and fractions', self.toggle_rail)
+        old_rail.layout().addWidget(self.rail_button)
+        old_rail.layout().setContentsMargins(14, 4, 14, 6)
+        old_rail.layout().itemAt(0).layout().setContentsMargins(0, 4, 0, 4)
         self.picker = QtWidgets.QComboBox()
-        self.picker.setMinimumWidth(140)
-        self.picker.setMinimumContentsLength(22)
-        self.picker.setMaximumWidth(260)
+        self.picker.setMinimumWidth(110)
+        self.picker.setMinimumContentsLength(14)
+        self.picker.setMaximumWidth(170)
         self.picker.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.picker.activated.connect(self.select_run)
-        self.toolbar.add_control(self.picker, 'Run / fraction', -10)
+        self.toolbar.add_control(self.picker, 'Run / fraction', -100)
         window.mode_bar.setFixedWidth(320)
         window.mode_bar.layout().setContentsMargins(1, 0, 1, 0)
         for button in window.mode_buttons.values():
@@ -928,16 +963,18 @@ class ReviewShell(QtWidgets.QWidget):
         self.options_button.setMenu(self.options_menu)
         self.options_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.toolbar.add_control(self.options_button, 'Options', 2)
+        window.undo_button = HeaderIconButton('undo', 'Undo', action=window.undo_action)
+        window.redo_button = HeaderIconButton('redo', 'Redo', action=window.redo_action)
+        self.undo_button, self.redo_button = window.undo_button, window.redo_button
+        self.toolbar.add_stretch()
         self.toolbar.add_control(window.undo_button, 'Undo', 4)
         self.toolbar.add_control(window.redo_button, 'Redo', 5)
         self.focus_action = window._action('Focus on the plot', self.set_focus, 'Ctrl+Shift+F', checkable=True)
-        self.focus_button = QtWidgets.QToolButton()
-        self.focus_button.setDefaultAction(self.focus_action)
-        self.focus_action.setIconText('Focus')
-        self.focus_button.setText('Focus')
-        self.toolbar.add_control(self.focus_button, 'Focus', -5)
-        self.info_button = tool('Run info', 'Run information and warnings', lambda: window.show_correction_page('Run info'))
+        self.focus_button = HeaderIconButton('focus', 'Focus on the plot', action=self.focus_action)
+        self.info_button = HeaderIconButton('info', 'Run information and warnings',
+                                             lambda: window.show_correction_page('Run info'))
         self.toolbar.add_control(self.info_button, 'Run information', 6)
+        self.toolbar.add_control(self.focus_button, 'Focus', -5)
         self.more_menu = self.toolbar.menu
         self.more_menu.addSeparator()
         self.more_menu.addActions([window.open_files_action, window.open_folder_action, window.save_action])
@@ -945,12 +982,14 @@ class ReviewShell(QtWidgets.QWidget):
         self.more_menu.addAction(window.reset_analysis_action)
         self.more_menu.addAction('Maximise / restore plots', self.toggle_outer)
         self.toolbar.always_overflow = True
-        toolbar_row = QtWidgets.QHBoxLayout()
+        self.header = PanelHeader()
+        self.header.setFixedHeight(34)
+        self.header.doubleClicked.connect(self.toggle_outer)
+        toolbar_row = QtWidgets.QHBoxLayout(self.header)
         toolbar_row.setContentsMargins(0, 0, 0, 0)
         toolbar_row.setSpacing(6)
         toolbar_row.addWidget(self.toolbar, 1)
-        toolbar_row.addWidget(window.update_controls)
-        box.addLayout(toolbar_row)
+        centre.layout().insertWidget(0, self.header)
         # Old controls remain as classic fixtures; all wall commands above share
         # their actions, so shortcuts, enablement and history have one source.
         window.wall_header.hide()
@@ -970,17 +1009,21 @@ class ReviewShell(QtWidgets.QWidget):
         # v1 cannot distinguish an intentional hide from the old hidden default.
         # Start visible once; only explicit toggles and Reset Layout write v2.
         old_rail.setVisible(window.settings.value('review/wall/rail_visible_v2', True, type=bool))
-        inspector.layout().itemAt(0).widget().hide()
-        inspector.layout().setContentsMargins(6, 0, 6, 6)
-        inspector.layout().setSizeConstraint(QtWidgets.QLayout.SizeConstraint.SetNoConstraint)
-        inspector.setMinimumWidth(0)
-        inspector.setMaximumWidth(16777215)
+        # The outer inspector card owns its header and surface. Keep the tabs
+        # in a plain content widget rather than nesting a second painted card.
+        inspector.hide()
+        inspector.setParent(self)
+        inspector_content = QtWidgets.QWidget()
+        inspector_box = QtWidgets.QVBoxLayout(inspector_content)
+        inspector_box.setContentsMargins(2, 0, 2, 4)
+        inspector_box.addWidget(window.inspector_tabs)
         centre.panel_size = WORK_SIZE
         centre.setMinimumWidth(WORK_SIZE.minimum.width())
         centre.setMaximumWidth(WORK_SIZE.maximum.width())
         centre.layout().setContentsMargins(4, 4, 4, 2)
         self.splitter.addWidget(centre)
-        self.inspector = CollapsiblePanel(inspector, window.settings)
+        self.inspector = CollapsiblePanel(inspector_content, window.settings, window)
+        window.inspector_panel = self.inspector
         self.splitter.addWidget(self.inspector)
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
@@ -991,7 +1034,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.work_row.setSpacing(2)
         from rawtims_gui.brand_mark import configure_rail_strip
         self.rail_strip = configure_rail_strip(tool('›', 'Unfold workflow and fractions', self.toggle_rail))
-        self.rail_strip.hide()
+        self.rail_strip.setVisible(old_rail.isHidden())
         self.work_row.addWidget(self.rail_strip, 0, QtCore.Qt.AlignmentFlag.AlignTop)
         self.work_row.addWidget(old_rail)
         self.work_row.addWidget(self.splitter, 1)
@@ -1131,6 +1174,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.set_focus(False)
         self.restore_all()
         self.rail.show()
+        self.rail_strip.hide()
         self.owner.settings.setValue('review/wall/rail_visible_v2', True)
         self.inspector.expanded_width = self.inspector.default
         self.inspector.set_collapsed(False, animate=False)
@@ -1146,7 +1190,7 @@ class ReviewShell(QtWidgets.QWidget):
 
     def toggle_rail(self):
         self.rail.setVisible(self.rail.isHidden())
-        self.rail_strip.setVisible(self.focused and self.rail.isHidden())
+        self.rail_strip.setVisible(self.rail.isHidden())
         if not self.focused:
             self.owner.settings.setValue('review/wall/rail_visible_v2', not self.rail.isHidden())
 
@@ -1172,7 +1216,7 @@ class ReviewShell(QtWidgets.QWidget):
         else:
             sizes, collapsed, expanded, rail_visible = self._focus_saved
             self.rail.setVisible(rail_visible)
-            self.rail_strip.hide()
+            self.rail_strip.setVisible(not rail_visible)
             self.inspector.expanded_width = expanded
             self.inspector.set_collapsed(collapsed, animate=False, persist=False)
             self.splitter.setSizes(sizes)
@@ -1225,7 +1269,7 @@ class ReviewShell(QtWidgets.QWidget):
             f'QToolButton {{ background: transparent; border: none; color: {active_theme().muted}; font-weight: normal; }}'
             if locked else '')
         warnings = window.analysis.run.warnings if window.analysis is not None else []
-        self.info_button.setText(f'⚠ {len(warnings)}' if warnings else 'Run info')
+        self.info_button.set_count(len(warnings), warning=bool(warnings))
         self.info_button.setToolTip('\n'.join(warnings) if warnings else 'Run information and method')
         self.toolbar.entries = [(w, menu, content, -4 if warnings else 6) if w is self.info_button
                                 else (w, menu, content, priority)
@@ -1241,6 +1285,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.splitter.transient = outer or self.focused
         self.outer_maximised = outer
         self.inspector.setVisible(not outer)
+        self.place_header_controls()
         if outer:
             self.rail.hide()
             self.rail_strip.hide()
@@ -1251,6 +1296,13 @@ class ReviewShell(QtWidgets.QWidget):
         if sizes and not outer:
             self.splitter.setSizes(sizes)
         self.owner.plot_wall._relayout()
+
+    def place_header_controls(self):
+        if self.outer_maximised:
+            self.owner.place_header_controls(self.header.layout())
+        else:
+            self.inspector.place_header_controls()
+        self.toolbar.reflow()
 
     def toggle_card(self, card):
         if self.owner.plot_wall.maximised is card:

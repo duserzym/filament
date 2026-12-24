@@ -74,12 +74,15 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self._import_errors = ''
         self._selected_run = None
         layout = QtWidgets.QVBoxLayout(self)
-        header = QtWidgets.QHBoxLayout()
+        self.header = QtWidgets.QWidget()
+        self.header.setFixedHeight(34)
+        header = QtWidgets.QHBoxLayout(self.header)
+        header.setContentsMargins(0, 0, 0, 0)
         title = QtWidgets.QLabel('Pb composition · measured run ratios')
         header.addWidget(title, 1)
         button(header, 'Choose files…', self.choose_files)
         button(header, 'Choose folder…', self.choose_folder)
-        layout.addLayout(header)
+        layout.addWidget(self.header)
         self.notice = QtWidgets.QLabel('Drop Phoenix 208Pb Dyn XLSX or TIMSDP runs here. Review and confirm each IC / DS pair.')
         self.notice.setWordWrap(True)
         self.notice.setMaximumHeight(72)

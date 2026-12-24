@@ -320,6 +320,9 @@ class MainWindow(QtWidgets.QMainWindow):
         rail = self._build_rail()
         centre = self._build_centre()
         inspector = self._build_inspector()
+        from rawtims_gui.account_state import AccountStateController
+        self.account_state = AccountStateController(self)
+        self.account_state.register(self.account_button)
         if self.layout_name == "classic":
             layout.addWidget(rail)
             layout.addWidget(centre, 1)
@@ -370,6 +373,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.reduction_mode = mode
         if self.mode_stack is not None:
             self.mode_stack.setCurrentIndex(1 if mode == 'pb_composition' else 0)
+        if mode == 'pb_composition':
+            self.place_header_controls(self.pb_composition.header.layout())
+        elif self.layout_name == 'wall':
+            self.review_shell.place_header_controls()
+        else:
+            self.place_header_controls(self.classic_header_layout)
         self.reduction_mode_actions[mode].setChecked(True)
         if not restoring:
             self.workspace.presentation['reduction_mode'] = mode
@@ -461,12 +470,36 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.updater = Updater(update_config(), branding.VERSION, self, settings=self.settings)
         self.update_controls = QtWidgets.QWidget()
-        row = QtWidgets.QHBoxLayout(self.update_controls)
+        row = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, self.update_controls)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         self.check_updates_button = CheckUpdatesButton(self.updater, parent=self.update_controls)
         row.addWidget(self.check_updates_button)
+        from rawtims_gui.account_button import AccountButton
+        self.account_button = AccountButton()
+        row.addWidget(self.account_button)
         self.update_controls.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
+
+    def place_header_controls(self, layout, *, compact=False):
+        """Keep one live update/account group reachable in every work-area state."""
+        if getattr(self, 'reduction_mode', None) == 'pb_composition':
+            # Window shortcuts can still fold or maximise the hidden review
+            # wall. Its geometry must not take controls out of this mode.
+            layout = self.pb_composition.header.layout()
+            compact = False
+        layout.addWidget(self.update_controls)
+        row = self.update_controls.layout()
+        row.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if compact
+                         else QtWidgets.QBoxLayout.Direction.LeftToRight)
+        row.removeWidget(self.account_button)
+        row.insertWidget(0 if compact else 1, self.account_button)
+        row.setSpacing(2 if compact else 6)
+        self.account_button.set_compact(compact)
+        self.check_updates_button.set_compact(compact)
+        self.update_controls.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed if compact
+                                           else QtWidgets.QSizePolicy.Policy.Preferred,
+                                           QtWidgets.QSizePolicy.Policy.Fixed)
+        self.update_controls.show()
 
     def _action(self, text: str, slot, shortcut=None, *, checkable: bool = False, tip: str | None = None) -> QtGui.QAction:
         action = QtGui.QAction(text, self)
@@ -594,8 +627,6 @@ class MainWindow(QtWidgets.QMainWindow):
         brand_row.setSpacing(4 if self.layout_name == "classic" else 7)
         brand_row.addWidget(self.rail_brand_mark, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
         brand_row.addWidget(brand, 1, QtCore.Qt.AlignmentFlag.AlignVCenter)
-        if self.layout_name == "classic":
-            brand_row.addWidget(self.update_controls, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(brand_row)
         layout.addWidget(_section_title("Workflow"))
         self.workflow_step_list = QtWidgets.QListWidget()
@@ -641,6 +672,11 @@ class MainWindow(QtWidgets.QMainWindow):
         frame.setObjectName("CentrePanel")
         layout = QtWidgets.QVBoxLayout(frame)
         layout.setContentsMargins(14, 12, 14, 12)
+        if self.layout_name == 'classic':
+            self.classic_header_layout = QtWidgets.QHBoxLayout()
+            self.classic_header_layout.addStretch(1)
+            self.classic_header_layout.addWidget(self.update_controls)
+            layout.addLayout(self.classic_header_layout)
         layout.addWidget(self._build_recovery_bar())
         self.walkthrough_bar = QtWidgets.QWidget()
         self.walkthrough_bar.hide()
@@ -2503,6 +2539,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.refresh_theme()
 
     def refresh_theme(self) -> None:
+        from rawtims_gui.header_controls import HeaderIconButton
+        for button in self.findChildren(HeaderIconButton):
+            button.refresh_theme()
+        self.account_button.refresh_theme()
         if self.pb_composition is not None:
             self.pb_composition.review_run()
         from rawtims_gui.resources import EducationalSession
@@ -2578,6 +2618,7 @@ class MainWindow(QtWidgets.QMainWindow):
             event.ignore()
             return
         self._autosave_timer.stop()
+        self.account_state.stop()
         self.updater.shutdown()
         recovery.discard()
         self.persist_geometry()
@@ -2685,6 +2726,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     window = MainWindow(layout=args.layout)
+    window.account_state.start()
     link_events.window = window
     window.show()
     for link in [*link_events.pending, *([args.url] if args.url else [])]:

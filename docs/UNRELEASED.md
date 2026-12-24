@@ -1,0 +1,2 @@
+- Integrated review controls into aligned card headers; added persistent rail unfold and compact inspector account/update controls.
+- Added shared sign-in status with background, read-only saved-token checks and explicit offline/expired states. Scientific processing and output formats are unchanged.

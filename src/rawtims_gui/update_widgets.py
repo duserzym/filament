@@ -12,14 +12,19 @@ class CheckUpdatesButton(SharedCheckUpdatesButton):
 
     def __init__(self, updater, open_settings=None, parent=None):
         self._dialog = None
+        self._compact = False
         super().__init__(updater, open_settings or self.open_dialog, parent)
+
+    def set_compact(self, compact):
+        self._compact = compact
+        self._changed(self.updater.state)
 
     def _changed(self, state):
         super()._changed(state)
         self.setText(f"v{self.updater.version.removeprefix('v')}")
         # Only the running version and font affect geometry, never update state.
-        self.setFixedSize(self.fontMetrics().horizontalAdvance(self.text()) + 38,
-                          max(21, self.fontMetrics().height() + 4))
+        self.setFixedSize(26 if self._compact else self.fontMetrics().horizontalAdvance(self.text()) + 38,
+                          28)
         action = "Open update actions"
         if state.status in {"idle", "none", "error", "unsupported"}:
             action = "Check for updates and open update actions"
@@ -39,9 +44,10 @@ class CheckUpdatesButton(SharedCheckUpdatesButton):
         painter = QtWidgets.QStylePainter(self)
         painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ToolButton, option)
         painter.setPen(self.palette().color(QtGui.QPalette.ColorRole.ButtonText))
-        painter.drawText(QtCore.QRect(7, 0, self.width() - 32, self.height()),
-                         QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
-                         self.text())
+        if not self._compact:
+            painter.drawText(QtCore.QRect(7, 0, self.width() - 32, self.height()),
+                             QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
+                             self.text())
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.save()
         painter.translate(self.width() - 13, self.height() / 2)

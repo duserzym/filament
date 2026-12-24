@@ -7,7 +7,7 @@
 ## Import
 
 Use **Open** or drag acquisitions onto the window. The app groups Pb and U runs
-into fractions; check the pairing before export. The review toolbar selects the
+into fractions; check the pairing before export. The centre card header selects the
 current fraction and run. The main workspace has ratio, intensity and table views.
 
 Screenshots show only the bundled synthetic ET2535 Pb acquisition. A Pb-only
@@ -18,6 +18,12 @@ example is intentionally incomplete for a full Pb–U hand-off.
 Inspect time series and block statistics together. Click cycles to change masks;
 use undo/redo to revisit decisions. The inspector shows statistics, rules,
 corrections and exports. **Focus** gives the plots more room.
+
+The three cards start at the same top edge. Collapse the workflow rail from its
+bottom button and unfold it with the narrow handle. The inspector header keeps
+version/update and your name or **Sign in** at the top right. These controls stay
+available in collapsed panels, Focus, maximised plots and Pb composition. Offline
+and expired sign-ins are shown explicitly; clicking the account opens Connect.
 
 ![Synthetic ratio plots and block statistics](images/review-1440x900-light.webp)
 
