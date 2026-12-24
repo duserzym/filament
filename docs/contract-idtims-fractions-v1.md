@@ -312,8 +312,11 @@ inserted into an empirical rho column.
 ID-TIMS reads the optional evidence, blocks an inconsistent new-policy strict
 group in both engine and UI, checks retained hashes/counts/orientations and
 statistics basis where supplied, and discloses loose mismatch or unknown evidence.
-Existing linked-error feasibility and full PSD checks remain. New-policy input
-covariance is never repaired by clipping, zeroing or jitter. Old-format rows
+Existing linked-error feasibility and full PSD checks remain. New-policy measured Pb
+input covariance (including FPb derived from measured 202/205) is never repaired by
+clipping, zeroing or jitter. Other covariance pairs, including U, follow the requested
+strict or diagnostic mode. Measured Pb/U linked-error feasibility checks remain strict
+for new-policy rows. Old-format rows
 without these columns retain their existing behavior and unknown selection status.
 For 2535 rows measured 202/205 covariance with supported Pb primitives is carried
 through FPb = (1 − R25t/R25m)/3 using dFPb/dR25m = R25t/(3 R25m²).

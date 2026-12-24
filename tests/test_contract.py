@@ -337,7 +337,7 @@ def test_missing_mean_statistic_reads_as_arithmetic(prefix):
 
 def test_clarification_12_contract_hash_and_sibling_copy():
     import hashlib
-    expected = "b3a61b4df05e627828fe95d6fe5b3c71d96c2749daf7a9123a5363b6dd5267b1"
+    expected = "f4d4ebd4b98c61d002cc687c86dd27b87acdea6456541f3d829432dcb99096eb"
     assert hashlib.sha256(CONTRACT_DOC.read_bytes()).hexdigest() == expected
     sibling = ROOT.parent / "IDTIMS_UPbRPy-strict" / "docs" / CONTRACT_DOC.name
     if sibling.is_file():
