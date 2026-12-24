@@ -86,8 +86,13 @@ def daly_fixture(root, element="U", *, method=None, blocks=1, families=(.00206, 
                 if not u:
                     for s in range(len(seq)):
                         t = tt[k-2:k+1, s]-t0
-                        design = np.column_stack([t, np.ones(3)])
-                        v[s] = np.linalg.lstsq(design, beams[k-2:k+1, s], rcond=None)[0][1]
+                        y = beams[k-2:k+1, s]
+                        # Closed-form line at t=0. A LAPACK solve rounds the last
+                        # bit differently on each CPU, which breaks frozen digests.
+                        tm, ym = t.sum()/3, y.sum(axis=0)/3
+                        dt = t-tm
+                        slope = (dt[:, None]*(y-ym)).sum(axis=0)/(dt*dt).sum()
+                        v[s] = ym-slope*tm
                 v[:, 10] -= baseline/(1-baseline*tau*1e-9)
                 rows.append(v)
                 times.append(t0)
