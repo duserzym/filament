@@ -70,7 +70,13 @@ def oxide_status_text(analysis: Analysis | None) -> tuple[str, str]:
         return "computed", (f"Computed here: {oxide.formula} formula, 18O/16O = {oxide.r18:g}, from {inputs}. "
                             "Derived functions 233/235oc, 238/235oc, 238/233oc.")
     if oxide.status == "pass_through" and analysis.run.provenance.get("oxide_recomputed"):
-        return "pass_through", (f"Reprocessed from intensities: 18O/16O = {oxide.r18:g}, "
+        # A run can store functions for several 18O/16O values; then oxide.r18 is None.
+        r18_values = sorted({f.metadata["oxide_r18"] for f in analysis.run.functions
+                             if f.metadata.get("oxide_corrected") and f.metadata.get("oxide_r18") is not None})
+        r18 = " and ".join(f"{value:g}" for value in r18_values) or "not recorded"
+        if len(r18_values) > 1:
+            r18 += " (each function keeps the value in its name)"
+        return "pass_through", (f"Reprocessed from intensities: 18O/16O = {r18}, "
                                 "isobar_233_18O formula. Original function keys are retained for masks; "
                                 "the parameter record gives the current value.")
     if oxide.status == "pass_through":
