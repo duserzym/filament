@@ -16,14 +16,16 @@ class Panel(QtCore.QObject):
     databaseStateChanged = QtCore.Signal()
     databaseInteractionStarted = QtCore.Signal()
     databaseInteractionFinished = QtCore.Signal()
+    databaseAccountChecked = QtCore.Signal(str, str, str)
     database_client = None
     _database_dialog = None
 
     def _refresh_database(self):
         self.databaseStateChanged.emit()
 
-    def connect_database(self):
+    def connect_database(self, *, account_only=False):
         self.clicked = True
+        self.account_only = account_only
 
 
 class Tokens:
@@ -68,6 +70,8 @@ def status(tmp_path, monkeypatch):
             response.release.wait(5)
         if response.status == 'offline':
             raise upbdb.ConnectionFailed('synthetic offline')
+        if response.status == 'timeout':
+            raise TimeoutError('synthetic timeout')
         return upbdb.Response(response.status, {}, {'username': 'example', 'display_name': 'Example User'})
 
     original = upbdb.Client
@@ -94,6 +98,7 @@ def test_constructor_is_passive_and_click_uses_export_connection(status):
     assert not s.calls and not s.tokens.read_threads and not s.controller.timer.isActive()
     s.button.click()
     assert s.panel.clicked
+    assert s.panel.account_only
     s.panel.database_client = s.client('https://synthetic.invalid')
     s.panel.database_client.account = {'username': 'example'}
     s.panel._refresh_database()
@@ -102,9 +107,10 @@ def test_constructor_is_passive_and_click_uses_export_connection(status):
 
 
 @pytest.mark.parametrize(('outcome', 'expected'), [(200, 'signed_in'), (401, 'expired'),
-                                                  (503, 'offline'), ('offline', 'offline'),
+                                                  (500, 'offline'), (503, 'offline'),
+                                                  ('offline', 'offline'), ('timeout', 'offline'),
                                                   ('no-token', 'signed_out')])
-def test_probe_states_read_only_tokens_and_worker_thread(status, outcome, expected):
+def test_probe_states_normal_token_policy_and_worker_thread(status, outcome, expected):
     s = status
     cached = s.client('https://synthetic.invalid')
     cached._set_account({'username': 'cached', 'display_name': 'Cached Example'})
@@ -116,7 +122,13 @@ def test_probe_states_read_only_tokens_and_worker_thread(status, outcome, expect
     assert s.controller.state == 'checking'
     wait_for(lambda: s.controller.worker is None)
     assert s.controller.state == expected
-    assert not s.tokens.writes
+    assert s.button.state == expected
+    if outcome == 401:
+        assert s.tokens.writes == [('delete', ('https://synthetic.invalid',))]
+        assert s.tokens.token is None
+    else:
+        assert not s.tokens.writes
+        assert s.tokens.token == (None if outcome == 'no-token' else 'synthetic')
     assert all(t != threading.get_ident() for t in s.tokens.read_threads + s.request_threads)
     if expected == 'signed_in':
         assert s.panel.database_client.tokens is s.tokens
@@ -174,7 +186,9 @@ def test_rechecks_throttled_serial_and_report_adopted_offline_or_expired(status)
     s.response.status = 401
     s.controller._offline_tick()
     wait_for(lambda: s.controller.worker is None)
-    assert s.controller.state == 'expired' and not s.tokens.writes
+    assert s.controller.state == 'expired'
+    assert s.tokens.writes == [('delete', ('https://synthetic.invalid',))]
+    assert s.tokens.token is None
     s.panel.databaseInteractionStarted.emit()
     s.panel.database_client = None
     s.panel.databaseInteractionFinished.emit()
@@ -187,3 +201,42 @@ def test_no_configured_server_never_reads_tokens(status):
     s.controller.start()
     assert s.controller.state == 'signed_out'
     assert not s.tokens.read_threads and not s.calls
+
+
+@pytest.mark.parametrize(('outcome', 'expected'), [
+    (200, 'signed_in'), (401, 'expired'), (503, 'offline'),
+    ('offline', 'offline'), ('timeout', 'offline'), ('no-token', 'signed_out'),
+])
+def test_account_window_is_passive_then_checks_without_loading_controls(status, outcome, expected):
+    from rawtims_gui.database_dialog import ConnectDialog
+    s = status
+    cached = s.client('https://synthetic.invalid')
+    cached._set_account({'username': 'cached', 'display_name': 'Cached Example'})
+    dialog = ConnectDialog(cached.server, s.window, client_factory=s.client,
+                           account_only=True, account_status=('offline', 'Cached Example'))
+    adopted = QtTest.QSignalSpy(dialog.accountChecked)
+    assert dialog.windowTitle() == 'Account'
+    assert dialog.account_label.text() == 'Cached Example'
+    assert 'Offline' in dialog.state_label.text()
+    assert dialog.connect_button.isHidden() and dialog.cache_button.isHidden()
+    assert not s.calls and not s.tokens.read_threads
+    if outcome == 'no-token':
+        s.tokens.token = None
+    else:
+        s.response.status = outcome
+    dialog.check_account()
+    wait_for(lambda: not dialog.busy)
+    assert dialog.account_status[0] == expected
+    assert adopted.count() == int(expected == 'signed_in')
+    assert all(t != threading.get_ident() for t in s.tokens.read_threads + s.request_threads)
+    if outcome == 401:
+        assert s.tokens.token is None
+        assert s.tokens.writes == [('delete', (cached.server,))]
+    else:
+        assert s.tokens.writes == []
+        assert s.tokens.token == (None if outcome == 'no-token' else 'synthetic')
+    if expected == 'offline':
+        assert dialog.account_label.text() == 'Cached Example'
+        assert dialog.signout_button.isEnabled()
+        assert s.panel.database_client is None
+    dialog.close()

@@ -1,4 +1,4 @@
-"""Presentation-only sign-in status. Background probes never mutate credentials."""
+"""Presentation-only sign-in status using the normal Client credential policy."""
 from __future__ import annotations
 
 import threading
@@ -8,20 +8,6 @@ from PySide6 import QtCore, QtWidgets
 
 from rawtims import upbdb
 from rawtims_gui.studio.workers import FunctionWorker
-
-
-class ReadOnlyTokens:
-    def __init__(self, store):
-        self.store = store
-
-    def get(self, server):
-        return self.store.get(server)
-
-    def set(self, server, token):
-        pass
-
-    def delete(self, server):
-        pass
 
 
 def account_name(client):
@@ -49,16 +35,17 @@ class AccountStateController(QtCore.QObject):
         self.panel.databaseStateChanged.connect(self.sync)
         self.panel.databaseInteractionStarted.connect(self.begin_interaction)
         self.panel.databaseInteractionFinished.connect(self.end_interaction)
+        self.panel.databaseAccountChecked.connect(self.account_checked)
         self.sync()
 
     def register(self, button):
         self.buttons.append(button)
-        button.clicked.connect(self.panel.connect_database)
+        button.clicked.connect(lambda: self.panel.connect_database(account_only=True))
         self._render()
 
     def _render(self):
         for button in self.buttons:
-            button.set_account_state(self.state, name=self.name, server=self.server)
+            button.set_account(self.state, name=self.name, server=self.server)
 
     def _set(self, state, name='', server=''):
         self.state, self.name, self.server = state, name, server
@@ -86,6 +73,10 @@ class AccountStateController(QtCore.QObject):
         self.interacting = False
         self._snapshot = None
         self.sync()
+
+    def account_checked(self, state, name, server):
+        self.sync()
+        self._set(state, name, server)
 
     def start(self):
         if self.started or self.stopped:
@@ -116,8 +107,7 @@ class AccountStateController(QtCore.QObject):
         self.timer.start()
         generation = self.generation
         current = self.panel.database_client
-        client = upbdb.Client(server, token_store=ReadOnlyTokens(upbdb.TOKENS),
-                              cancelled=self.cancelled.is_set)
+        client = upbdb.Client(server, cancelled=self.cancelled.is_set)
         name = account_name(current) if current else account_name(client)
         self._set('checking', name, server)
 
@@ -153,7 +143,6 @@ class AccountStateController(QtCore.QObject):
             return
         if state == 'signed_in':
             if current is None:
-                client.tokens = upbdb.TOKENS
                 self.panel.database_client = client
                 self.panel._refresh_database()
                 self.sync()

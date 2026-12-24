@@ -811,6 +811,8 @@ class CollapsiblePanel(NeumorphicFrame):
         box.setContentsMargins(4, 4, 4, 2)
         box.setSpacing(0)
         self.header = QtWidgets.QWidget()
+        self.header.setObjectName('InspectorCardHeader')
+        self.header.setProperty('cardHeader', True)
         self.header.setFixedHeight(34)
         self.header_row = QtWidgets.QHBoxLayout(self.header)
         self.header_row.setContentsMargins(1, 0, 1, 0)
@@ -833,7 +835,7 @@ class CollapsiblePanel(NeumorphicFrame):
         for index, name in enumerate(('Stats', 'Rules', 'Corrections', 'Export')):
             button = tool(name[0], name, lambda _checked=False, i=index: self.window().review_shell.show_inspector_tab(i))
             button.setFixedWidth(30)
-            button.setStyleSheet('QToolButton { padding: 6px 0; }')
+            button.setProperty('collapsedTab', True)
             tabs.addWidget(button)
         tabs.addStretch()
         box.addWidget(self.tabs, 1)
@@ -847,11 +849,23 @@ class CollapsiblePanel(NeumorphicFrame):
         self.place_header_controls()
 
     def place_header_controls(self):
+        self.setObjectName('InspectorCollapsedStrip' if self.collapsed else '')
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
         self.setContentsMargins(*((0, 0, 0, 0) if self.collapsed else (7, 7, 7, 7)))
         self.layout().setContentsMargins(*((0, 0, 0, 0) if self.collapsed else (4, 4, 4, 2)))
         self.compact_controls.setVisible(self.collapsed)
         self.owner.place_header_controls(self.compact_controls.layout() if self.collapsed
                                          else self.header_row, compact=self.collapsed)
+
+    def paintEvent(self, event):
+        if self.collapsed:
+            # Let the shared strip hook paint the full 30 px surface rather
+            # than the expanded card's inset neumorphic frame.
+            QtWidgets.QFrame.paintEvent(self, event)
+        else:
+            super().paintEvent(event)
 
     def _resize(self, width):
         splitter = self.parentWidget()
@@ -925,10 +939,14 @@ class ReviewShell(QtWidgets.QWidget):
         self.toolbar.setFixedHeight(34)
         self.rail = old_rail
         self.rail_button = tool('« Collapse', 'Collapse workflow and fractions', self.toggle_rail)
+        self.rail_button.setObjectName('RailCollapseButton')
+        self.rail_button.setProperty('quietCollapse', True)
         old_rail.layout().addWidget(self.rail_button)
         old_rail.layout().setContentsMargins(14, 4, 14, 6)
         old_rail.layout().itemAt(0).layout().setContentsMargins(0, 4, 0, 4)
         self.picker = QtWidgets.QComboBox()
+        self.picker.setObjectName('RunPicker')
+        self.picker.setProperty('cardTitlePicker', True)
         self.picker.setMinimumWidth(110)
         self.picker.setMinimumContentsLength(14)
         self.picker.setMaximumWidth(170)
@@ -983,6 +1001,9 @@ class ReviewShell(QtWidgets.QWidget):
         self.more_menu.addAction('Maximise / restore plots', self.toggle_outer)
         self.toolbar.always_overflow = True
         self.header = PanelHeader()
+        self.header.setObjectName('CentreCardHeader')
+        self.header.setProperty('cardHeader', True)
+        self.header.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
         self.header.setFixedHeight(34)
         self.header.doubleClicked.connect(self.toggle_outer)
         toolbar_row = QtWidgets.QHBoxLayout(self.header)
@@ -1034,6 +1055,7 @@ class ReviewShell(QtWidgets.QWidget):
         self.work_row.setSpacing(2)
         from rawtims_gui.brand_mark import configure_rail_strip
         self.rail_strip = configure_rail_strip(tool('›', 'Unfold workflow and fractions', self.toggle_rail))
+        self.rail_strip.setObjectName('RailCollapsedStrip')
         self.rail_strip.setVisible(old_rail.isHidden())
         self.work_row.addWidget(self.rail_strip, 0, QtCore.Qt.AlignmentFlag.AlignTop)
         self.work_row.addWidget(old_rail)

@@ -1,6 +1,6 @@
 """Card geometry and command reachability, independent of shared widget pixels."""
 import pytest
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from reader_fixtures import SYNTHETIC_PB
 
 from rawtims_gui import main as gui
@@ -44,14 +44,19 @@ def visible_account(window):
     assert window.check_updates_button.isVisibleTo(window)
     assert window.rect().contains(rect(window.check_updates_button, window))
     assert not rect(window.account_button, window).intersects(rect(window.check_updates_button, window))
+    for control in (window.account_button, window.check_updates_button):
+        parent = control.parentWidget()
+        while parent is not window:
+            assert parent.rect().contains(rect(control, parent))
+            parent = parent.parentWidget()
 
 
 @pytest.mark.parametrize('size', [(1512, 945), (1440, 900), (1280, 800), (1024, 640)])
 def test_cards_share_top_fill_height_and_commands_stay_reachable(viewer, size):
     window = viewer()
     window.resize(*size)
-    window.account_button.set_account_state('offline', name='Synthetic Example With A Very Long Account Name',
-                                             server='https://synthetic.invalid')
+    window.account_button.set_account('offline', name='Synthetic Example With A Very Long Account Name',
+                                      server='https://synthetic.invalid')
     settle()
     shell = window.review_shell
     cards = [rect(w, shell) for w in (shell.rail, shell.centre, shell.inspector)]
@@ -76,8 +81,10 @@ def test_cards_share_top_fill_height_and_commands_stay_reachable(viewer, size):
     assert shell.focus_action.shortcut().toString() == 'Ctrl+Shift+F'
     assert shell.max_action.shortcut().toString() == 'Ctrl+Shift+Return'
     assert shell.inspector_action.shortcut().toString() == 'Ctrl+Shift+I'
-    assert window.undo_button.defaultAction() is window.undo_action
-    assert window.redo_button.defaultAction() is window.redo_action
+    assert window.undo_button.isEnabled() == window.undo_action.isEnabled()
+    assert window.redo_button.isEnabled() == window.redo_action.isEnabled()
+    for button, action in ((window.undo_button, window.undo_action), (window.redo_button, window.redo_action)):
+        assert action.shortcut().toString(QtGui.QKeySequence.NativeText) in button.toolTip()
     visible_account(window)
     shell.toggle_rail()
     shell.inspector.set_collapsed(True, animate=False)
@@ -123,4 +130,101 @@ def test_classic_and_composition_keep_account_beside_update(viewer):
     visible_account(window)
     window.set_reduction_mode('idtims')
     visible_account(window)
+    assert not window.account_state.started
+
+
+def test_long_account_fits_narrow_inspector_without_moving_essential_controls(viewer):
+    window = viewer()
+    window.resize(1024, 640)
+    shell = window.review_shell
+    shell.splitter.setSizes([shell.splitter.width() - 240, 240])
+    name = 'Synthetic Account ' + 'X' * 27
+    assert len(name) == 45
+    for state in ('checking', 'signed_in', 'offline'):
+        window.account_button.set_account(state, name=name, server='https://synthetic.invalid')
+        settle()
+        visible_account(window)
+        assert window.size() == QtCore.QSize(1024, 640)
+        header = shell.inspector.header
+        for control in (window.account_button, window.check_updates_button, shell.inspector.button):
+            assert header.rect().contains(rect(control, header))
+        assert not rect(shell.inspector.button, header).intersects(rect(window.update_controls, header))
+        assert window.account_button.width() < window.account_button.sizeHint().width()
+        assert window.account_button.width() <= window.account_button.maximumWidth()
+        positions = (rect(window.check_updates_button, header), rect(shell.inspector.button, header))
+        if state == 'checking':
+            initial = positions
+        else:
+            assert positions == initial
+    shell.inspector.set_collapsed(True, animate=False)
+    visible_account(window)
+    assert window.account_button.width() == 26
+    shell.inspector.set_collapsed(False, animate=False)
+    window.resize(1512, 945)
+    settle()
+    shell.splitter.setSizes([shell.splitter.width() - 430, 430])
+    settle()
+    visible_account(window)
+    assert window.account_button.width() == window.account_button.sizeHint().width()
+
+
+def test_card_theme_hooks_and_shared_action_sync(viewer):
+    window = viewer()
+    shell = window.review_shell
+    window.set_reduction_mode('pb_composition')
+    for widget, name in ((shell.header, 'CentreCardHeader'),
+                         (shell.inspector.header, 'InspectorCardHeader'),
+                         (window.pb_composition.header, 'PbCompositionHeader')):
+        assert widget.objectName() == name and widget.property('cardHeader') is True
+    window.set_reduction_mode('idtims')
+    assert shell.picker.objectName() == 'RunPicker'
+    assert shell.picker.property('cardTitlePicker') is True
+    for widget in (window.function_button, shell.options_button, shell.toolbar.overflow):
+        assert widget.property('headerMenu') is True
+        assert not widget.styleSheet()
+    assert shell.rail_button.property('quietCollapse') is True
+    assert shell.rail_button.objectName() == 'RailCollapseButton'
+    assert shell.rail_strip.objectName() == 'RailCollapsedStrip'
+    assert window.check_updates_button.objectName() == 'CheckUpdatesButton'
+    for widget in shell.inspector.tabs.findChildren(QtWidgets.QToolButton):
+        assert widget.property('collapsedTab') is True
+        assert not widget.styleSheet()
+    shell.inspector.set_collapsed(True, animate=False)
+    assert shell.inspector.objectName() == 'InspectorCollapsedStrip'
+    shell.inspector.set_collapsed(False, animate=False)
+    assert shell.inspector.objectName() != 'InspectorCollapsedStrip'
+    from rawtims_gui.header_controls import HeaderIconButton
+    action = QtGui.QAction('Synthetic action', window)
+    action.setShortcut('Ctrl+Z')
+    button = HeaderIconButton('undo', 'Undo', action=action, parent=window)
+    triggered = QtTest.QSignalSpy(action.triggered)
+    button.click()
+    assert triggered.count() == 1
+    action.setEnabled(False)
+    assert not button.isEnabled()
+    button.click()
+    assert triggered.count() == 1
+    action.setEnabled(True)
+    action.setCheckable(True)
+    action.setChecked(True)
+    action.setText('Changed action title')
+    assert button.isEnabled() and button.isChecked()
+    assert button.text() == '' and button.toolButtonStyle() == QtCore.Qt.ToolButtonIconOnly
+
+
+def test_account_button_opens_account_window_and_connection_route_stays(viewer, monkeypatch):
+    from rawtims_gui.database_dialog import ConnectDialog
+    window = viewer()
+    seen = []
+    def inspect(dialog):
+        seen.append((dialog.windowTitle(), dialog.connect_button.isHidden(), dialog.cache_button.isHidden()))
+        dialog.reject()
+        return QtWidgets.QDialog.Rejected
+    monkeypatch.setattr(ConnectDialog, 'exec', inspect)
+    for state in window.account_button.STATES:
+        window.account_state._set(state, 'Synthetic Account', 'https://synthetic.invalid')
+        window.account_button.click()
+        assert seen[-1] == ('Account', True, True)
+    window.export_panel.connect_database()
+    assert seen[-1] == ('Database connection', False, False)
     assert not window.account_state.started

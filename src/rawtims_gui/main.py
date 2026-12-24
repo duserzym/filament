@@ -466,19 +466,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_update_controls(self) -> None:
         from rawtims_gui.labupdate.qt import Updater
         from rawtims_gui.update_config import update_config
-        from rawtims_gui.update_widgets import CheckUpdatesButton
+        from rawtims_gui.update_widgets import CheckUpdatesButton, HeaderAccountControls
 
         self.updater = Updater(update_config(), branding.VERSION, self, settings=self.settings)
-        self.update_controls = QtWidgets.QWidget()
-        row = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, self.update_controls)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        self.check_updates_button = CheckUpdatesButton(self.updater, parent=self.update_controls)
-        row.addWidget(self.check_updates_button)
+        self.check_updates_button = CheckUpdatesButton(self.updater)
         from rawtims_gui.account_button import AccountButton
         self.account_button = AccountButton()
-        row.addWidget(self.account_button)
-        self.update_controls.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.update_controls = HeaderAccountControls(self.check_updates_button, self.account_button)
 
     def place_header_controls(self, layout, *, compact=False):
         """Keep one live update/account group reachable in every work-area state."""
@@ -492,7 +486,8 @@ class MainWindow(QtWidgets.QMainWindow):
         row.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom if compact
                          else QtWidgets.QBoxLayout.Direction.LeftToRight)
         row.removeWidget(self.account_button)
-        row.insertWidget(0 if compact else 1, self.account_button)
+        row.insertWidget(0 if compact else 1, self.account_button, 0 if compact else 1,
+                         QtCore.Qt.AlignmentFlag.AlignHCenter if compact else QtCore.Qt.AlignmentFlag.AlignRight)
         row.setSpacing(2 if compact else 6)
         self.account_button.set_compact(compact)
         self.check_updates_button.set_compact(compact)
@@ -500,6 +495,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                            else QtWidgets.QSizePolicy.Policy.Preferred,
                                            QtWidgets.QSizePolicy.Policy.Fixed)
         self.update_controls.show()
+        self.update_controls.fit_account()
 
     def _action(self, text: str, slot, shortcut=None, *, checkable: bool = False, tip: str | None = None) -> QtGui.QAction:
         action = QtGui.QAction(text, self)
@@ -825,7 +821,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.function_button.setText("Functions")
         self.function_button.setToolTip("Choose the functions to plot")
         self.function_button.setProperty("modeToggle", True)
-        self.function_button.setStyleSheet("QToolButton { padding-right: 16px; }")
+        self.function_button.setProperty('headerMenu', True)
         self.function_button.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.function_menu = QtWidgets.QMenu(self.function_button)
         self.function_list = QtWidgets.QListWidget()
@@ -2539,10 +2535,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.refresh_theme()
 
     def refresh_theme(self) -> None:
+        self.update_controls.sync_account_palette()
         from rawtims_gui.header_controls import HeaderIconButton
         for button in self.findChildren(HeaderIconButton):
             button.refresh_theme()
-        self.account_button.refresh_theme()
         if self.pb_composition is not None:
             self.pb_composition.review_run()
         from rawtims_gui.resources import EducationalSession

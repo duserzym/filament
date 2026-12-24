@@ -38,11 +38,7 @@ class ReviewToolbar(QtWidgets.QWidget):
         if not button.accessibleName():
             button.setAccessibleName(button.toolTip() or button.text())
         button.setProperty("hasToolbarMenu", button.menu() is not None)
-        button.setStyleSheet(
-            "QToolButton { padding: 2px 3px; min-width: 0px; min-height: 0px; } "
-            "QToolButton[hasToolbarMenu=\"true\"] { padding-right: 14px; } "
-            "QToolButton::menu-indicator { subcontrol-origin: padding; "
-            "subcontrol-position: right center; right: 3px; width: 7px; }")
+        button.setProperty("headerMenu", button.menu() is not None)
 
     def add_separator(self):
         line = QtWidgets.QFrame()
@@ -54,7 +50,6 @@ class ReviewToolbar(QtWidgets.QWidget):
 
     def add_control(self, widget, title, priority=0):
         if isinstance(widget, QtWidgets.QComboBox):
-            widget.setStyleSheet("padding: 2px 6px; min-height: 0px;")
             widget.setFixedHeight(26)
         popup = self.menu.addMenu(title)
         content = QtWidgets.QWidget()

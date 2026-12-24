@@ -138,6 +138,7 @@ class ExportPanel(QtWidgets.QWidget):
     databaseStateChanged = QtCore.Signal()
     databaseInteractionStarted = QtCore.Signal()
     databaseInteractionFinished = QtCore.Signal()
+    databaseAccountChecked = QtCore.Signal(str, str, str)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -517,19 +518,41 @@ class ExportPanel(QtWidgets.QWidget):
         self.database_detail.setVisible(bool(text.strip()))
         self.databaseStateChanged.emit()
 
-    def connect_database(self):
+    def connect_database(self, *, account_only=False):
         self.databaseInteractionStarted.emit()
         server = self.database_settings.value("database/server", "", type=str)
-        dialog = ConnectDialog(server, self, current_client=self.database_client)
+        controller = getattr(self.window(), 'account_state', None)
+        dialog = ConnectDialog(server, self, current_client=self.database_client,
+                               account_only=account_only,
+                               account_status=(controller.state, controller.name) if controller else None)
         self._database_dialog = dialog
         dialog.workFinished.connect(self._refresh_database)
+        def adopt_checked(client):
+            self.database_client = client
+            if client is not None:
+                self.database_settings.setValue("database/server", client.server)
+                from rawtims.upbdb import remember_connection
+                remember_connection(client.server)
+            self._refresh_database()
+        dialog.accountChecked.connect(adopt_checked)
+        if account_only and controller is not None and controller.started:
+            # The account window checks on opening too, after any startup probe
+            # has finished. Constructors and screenshot/test windows stay passive.
+            def check_when_ready():
+                if dialog.cancelled.is_set() or not dialog.isVisible():
+                    return
+                if controller.worker is not None:
+                    QtCore.QTimer.singleShot(50, dialog, check_when_ready)
+                else:
+                    dialog.check_account()
+            QtCore.QTimer.singleShot(0, dialog, check_when_ready)
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            self.database_client = dialog.client
-            self.database_settings.setValue("database/server", dialog.client.server)
-            from rawtims.upbdb import remember_connection
-            remember_connection(dialog.client.server)
+            adopt_checked(dialog.client)
         self._refresh_database()
         self.databaseInteractionFinished.emit()
+        if account_only and dialog.account_status is not None and not dialog.busy and dialog.account_status[0] != 'checking':
+            state, name = dialog.account_status
+            self.databaseAccountChecked.emit(state, name, dialog.server.text())
         return dialog
 
     def link_database(self):

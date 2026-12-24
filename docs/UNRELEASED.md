@@ -1,2 +1,2 @@
 - Integrated review controls into aligned card headers; added persistent rail unfold and compact inspector account/update controls.
-- Added shared sign-in status with background, read-only saved-token checks and explicit offline/expired states. Scientific processing and output formats are unchanged.
+- Added shared sign-in status with background saved-token checks and explicit offline/expired states. A rejected token is cleared through the normal sign-in policy; offline checks preserve it. Scientific processing and output formats are unchanged.

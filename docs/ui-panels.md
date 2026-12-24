@@ -137,9 +137,13 @@ controls, with account at the top right. Its 30 px collapsed strip retains expan
 account initials, update status and S/R/C/E controls. Plot maximisation moves the
 update/account group into the visible centre header and restores it afterwards.
 Pb composition has the same controls at its header's top right; classic keeps
-account beside update in its work-card header. Sign in opens the existing database
-connection dialog; a cached sign-in is checked in the background during normal
-interactive startup, and offline or expired connections are labelled explicitly.
+account beside update in its work-card header. The account button opens Server,
+Account, connection status and Sign in / Sign out, without data-loading controls;
+the Database menu and Export connection routes remain. A cached sign-in is checked
+in the background during normal interactive startup and on opening the account
+window. Offline checks retain the token; a 401 follows the normal expired-token
+policy. The shared button follows the palette and elides long names within the
+space left beside the version and collapse controls.
 
 The inspector retains Stats / Rules / Corrections / Export, including staged
 Reduction and Run info under Corrections. It defaults to 300 px, resizes with

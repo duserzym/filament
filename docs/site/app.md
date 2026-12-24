@@ -23,7 +23,9 @@ The three cards start at the same top edge. Collapse the workflow rail from its
 bottom button and unfold it with the narrow handle. The inspector header keeps
 version/update and your name or **Sign in** at the top right. These controls stay
 available in collapsed panels, Focus, maximised plots and Pb composition. Offline
-and expired sign-ins are shown explicitly; clicking the account opens Connect.
+and expired sign-ins are shown explicitly; clicking the account opens its Server,
+Account and Sign in / Sign out window. Data connection routes remain under Database
+and Export.
 
 ![Synthetic ratio plots and block statistics](images/review-1440x900-light.webp)
 

@@ -66,7 +66,8 @@ def test_rare_actions_keep_text_and_full_names(window):
                            (window.reset_button, window.reset_analysis_action)):
         if window.layout_name == 'wall' and button in (window.undo_button, window.redo_button):
             assert button.toolButtonStyle() == QtCore.Qt.ToolButtonStyle.ToolButtonIconOnly
-            assert button.defaultAction() is action
+            assert button.isEnabled() == action.isEnabled()
+            assert not button.text()
             assert button.accessibleName() == action.text().replace('&', '')
             assert button.accessibleName() in button.toolTip()
             continue

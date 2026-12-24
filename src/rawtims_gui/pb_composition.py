@@ -75,6 +75,8 @@ class PbCompositionWidget(QtWidgets.QWidget):
         self._selected_run = None
         layout = QtWidgets.QVBoxLayout(self)
         self.header = QtWidgets.QWidget()
+        self.header.setObjectName('PbCompositionHeader')
+        self.header.setProperty('cardHeader', True)
         self.header.setFixedHeight(34)
         header = QtWidgets.QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)

@@ -7,6 +7,67 @@ from rawtims_gui.labupdate.qt import CheckUpdatesButton as SharedCheckUpdatesBut
 from rawtims_gui.labupdate.state import button_view
 
 
+class HeaderAccountControls(QtWidgets.QWidget):
+    """Give version controls their full width and elide the shared account pill."""
+
+    def __init__(self, version, account):
+        super().__init__()
+        self.version, self.account = version, account
+        row = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(version)
+        row.addWidget(account, 1, QtCore.Qt.AlignmentFlag.AlignRight)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
+        account.installEventFilter(self)
+
+    def sync_account_palette(self):
+        # QSS's transparent tool-button surface otherwise becomes a black,
+        # zero-alpha Window role, misleading the shared button's contrast check.
+        palette = QtWidgets.QApplication.palette()
+        if self.account.palette().color(QtGui.QPalette.ColorRole.Window) != palette.color(QtGui.QPalette.ColorRole.Window):
+            self.account.setPalette(palette)
+
+    def eventFilter(self, watched, event):
+        if watched is self.account and event.type() in (
+            QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.ApplicationPaletteChange,
+            QtCore.QEvent.Type.StyleChange, QtCore.QEvent.Type.ParentChange, QtCore.QEvent.Type.Show,
+        ):
+            QtCore.QTimer.singleShot(0, self, self.sync_account_palette)
+        return super().eventFilter(watched, event)
+
+    def sizeHint(self):
+        row = self.layout()
+        account, version = self.account.sizeHint(), self.version.size()
+        if row.direction() == QtWidgets.QBoxLayout.Direction.TopToBottom:
+            return QtCore.QSize(max(account.width(), version.width()),
+                                account.height() + version.height() + row.spacing())
+        # Reserve the shared pill's widest label, including before an uncached
+        # checking state resolves, so the version never shifts on sign-in.
+        return QtCore.QSize(max(207, account.width()) + version.width() + row.spacing(),
+                            max(account.height(), version.height()))
+
+    def minimumSizeHint(self):
+        hint = self.sizeHint()
+        return QtCore.QSize(self.version.width(), hint.height())
+
+    def fit_account(self):
+        row = self.layout()
+        compact = row.direction() == QtWidgets.QBoxLayout.Direction.TopToBottom
+        available = self.width() if compact else self.width() - self.version.width() - row.spacing()
+        self.account.setMaximumWidth(max(0, available))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_account()
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QtCore.QEvent.Type.LayoutRequest:
+            self.fit_account()
+        return result
+
+
 class CheckUpdatesButton(SharedCheckUpdatesButton):
     """One version-and-arrows control, retaining the shared actions and states."""
 
