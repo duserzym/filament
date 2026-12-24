@@ -155,9 +155,9 @@
       if (tau!==data.tau0) cycleTraces.push(line(result.cycles.ratios['206/207'],`selected (${tau.toFixed(1)} ns)`,colors[1]));
       cycleTraces.push({x:data.seconds.filter((_,i)=>!data.masks['206/207'][i]),
          y:result.cycles.ratios['206/207'].filter((_,i)=>!data.masks['206/207'][i]),
-         mode:'markers',type:'scatter',name:'Excluded by saved mask',marker:{symbol:'x',size:7,color:colors[2]}});
+         mode:'markers',type:'scatter',name:'Excluded by accepted mask',marker:{symbol:'x',size:7,color:colors[2]}});
       plot('cycle-plot',cycleTraces,
-        'Cycle 206/207 · fixed saved selection',{title:'Seconds since run start'},{title:'206/207'});
+        'Cycle 206/207 · fixed unified selection',{title:'Seconds since run start'},{title:'206/207'});
       const dateTraces=[];
       dateLabels.forEach((name,i) => {
         dateTraces.push({x:data.grid.map(g=>g.tau),y:data.grid.map(g=>g.dates[name][0]-dates0[name][0]),

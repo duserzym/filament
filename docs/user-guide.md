@@ -406,34 +406,33 @@ Press **Apply**, then **Next**.
 
 Collapse **Edit parameters (staged)** and read the diff. Undo and Redo to compare.
 The GUI compares the acquired workbook with raw reprocessing at 40 ns, using your
-unified selection. The reference means below use the legacy per-ratio masks
-instead, so your values differ slightly:
+unified selection. The means are:
 
 | Pb ratio | Acquired workbook, 36.3 ns | Raw, 40 ns |
 |---|---:|---:|
-| 206/204 | 9506.74273898 | 9522.91320034 |
-| 206/207 | 16.8481791298 | 16.8753245427 |
-| 206/205 | 1.85288460605 | 1.85434498117 |
-| 207/205 | 0.109977609179 | 0.109887251956 |
-| 204/205 | 0.000194922464478 | 0.000194743834362 |
+| 206/204 | 9507.82071777 | 9524.00696101 |
+| 206/207 | 16.8501784235 | 16.8771665234 |
+| 206/205 | 1.85281215908 | 1.85426425286 |
+| 207/205 | 0.1099582312 | 0.109868436655 |
+| 204/205 | 0.000195006316356 | 0.000194827453823 |
 | 208/205 | 0.331843285849 | 0.332104897448 |
 
-The raw-to-raw mean changes are about +0.17010%, +0.16112%, +0.07882%, −0.08216%,
-−0.09165% and +0.07883%, respectively. U means and % SE stay identical.
+The raw-to-raw mean changes are about +0.17025%, +0.16016%, +0.07837%, −0.08166%,
+−0.09173% and +0.07883%, respectively. U means and % SE stay identical.
 
 ![Walkthrough step 3: parameter and ratio diff](guide/walkthrough-3.png)
 
 ## Walkthrough: compare reference dates
 
-These dates came from the separate age engine, with the same legacy masks and
+These dates came from the separate age engine, with the same unified selection and
 fixed tracer/blank/fractionation/Th-correction settings. They are reference results,
 not live dates calculated by this viewer.
 
 | Date (Ma) | Acquired workbook, 36.3 ns | Raw, 40 ns | Change (Ma) |
 |---|---:|---:|---:|
-| 206/238 | 545.723740 | 546.137511 | +0.413772 |
-| 207/235 | 545.751695 | 545.409137 | −0.342557 |
-| 207/206 | 545.868422 | 542.366971 | −3.501450 |
+| 206/238 | 545.700896 | 546.112332 | +0.411436 |
+| 207/235 | 545.683649 | 545.343375 | −0.340274 |
+| 207/206 | 545.611623 | 542.131369 | −3.480254 |
 
 See [the recalculation demonstration](recalculation-demo.md) for 2σ uncertainties,
 raw 36.3 ns controls, settings, route differences and reproducibility.
@@ -441,8 +440,7 @@ raw 36.3 ns controls, settings, route differences and reproducibility.
 ## Walkthrough: export the unified result
 
 Press **Next** for step 4. The export uses the selections you unified in step 1.
-Its means and dates differ from the reference tables above; do not treat those
-legacy-mask dates as your unified result.
+Its means match the 40 ns column above.
 Check the Export preview, save the session and export CSV or XLSX.
 
 ![Walkthrough step 4](guide/walkthrough-4.png)

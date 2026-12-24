@@ -15,9 +15,9 @@ STEPS = {
     4: 'Review the Export preview with the unified selections, then save CSV or XLSX.',
     5: 'Send to IDTIMS_UPbRPy saves a contract CSV and opens the age app when configured. Date calculations happen there.',
 }
-REFERENCE = ('Legacy-mask reference dates (Ma), from the separate age engine: '
-             '206/238 545.724 → 546.138; 207/235 545.752 → 545.409; '
-             '207/206 545.868 → 542.367. A shared-cycle export has different masks; these are reference values, not live dates.')
+REFERENCE = ('Unified-selection reference dates (Ma), from the separate age engine: '
+             '206/238 545.701 → 546.112; 207/235 545.684 → 545.343; '
+             '207/206 545.612 → 542.131. These are reference values, not live dates.')
 
 
 def examples_folder(settings):

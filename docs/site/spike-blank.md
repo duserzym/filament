@@ -47,6 +47,8 @@ Where:
 
 ## Worked example
 
+This worked chain uses the accepted unified selection described in the [overview](walkthrough.md).
+
 The tracer weight is {{ v.spike.weight | fmt(4) }} g; the assumed Pb/U blank masses are {{ v.spike.pb_blank_pg | fmt(4) }} and {{ v.spike.u_blank_pg | fmt(4) }} pg. These are model inputs, not additional measurements of this fraction.
 
 | Age-engine quantity | Amount (mol) |
@@ -59,6 +61,6 @@ The tracer weight is {{ v.spike.weight | fmt(4) }} g; the assumed Pb/U blank mas
 | Radiogenic 207Pb | {{ v.fractionation.Pb207r | sci(4) }} |
 | Sample 238U | {{ v.fractionation.U238s | sci(4) }} |
 
-The tiny initial-common amount is numerical roundoff at the blank-only boundary. The engine assigns no initial-common 206Pb in this example.
+Initial common Pb is exactly zero at this blank-only boundary, including 204Pb and 206Pb.
 
 **In filament:** `rawtims.fractions.fraction_row` supplies the measured ratio block and tracer setup. **In IDTIMS_UPbRPy:** `UPbR.assign_spike_to_sample`, `assign_lab_blanks`, `utils.calc_Pb_partitioning`, `calc_Pb206s`, `calc_Pb206r`, `calc_Pb207r`, `calc_Pb208r`, `calc_U238s`. Source variable descriptions in some utility docstrings are inconsistent; the equations here follow the executed expressions and isotope assignments.

@@ -21,13 +21,20 @@ Where:
 
 ## Worked example
 
-For 206/207, \(n\) = {{ v.stats.worked.n_used }}, mean = **{{ v.stats.worked.mean | fmt(8) }}**, SD = {{ v.stats.worked.sd | fmt(4) }}, SE = {{ v.stats.worked.se | fmt(4) }} and **{{ v.stats.worked.se_pct | fmt(4) }}% SE**. These come directly from `Analysis.stats`.
+For 206/207, \(n\) = {{ v.stats.worked.n_used }}, mean = **{{ v.stats.worked.mean | fmt(8) }}**, SD = {{ v.stats.worked.sd | fmt(4) }}, SE = {{ v.stats.worked.se | fmt(4) }} and **{{ v.stats.worked.se_pct | fmt(4) }}% SE**. These come directly from `Analysis.stats` on the accepted unified child, as do the block statistics and correlation below.
 
-The independent BSU-pasted values have fewer significant digits. All measured ratios and errors are shown for comparison:
+The independent BSU-pasted values have fewer significant digits. This comparison alone uses the **imported (frozen) selection**, preserving the published per-ratio masks and all means and errors; it needs no dates:
 
 | Ratio | Engine mean | BSU pasted mean | Engine 1σ %SE | BSU pasted 1σ %SE | Used |
 |---|---:|---:|---:|---:|---:|
 {% for row in v.stats.rows %}| {{ row.ratio }} | {{ row.mean | fmt(8) }} | {{ row.sheet_mean | fmt(8) }} | {{ row.se_pct | fmt(4) }} | {{ row.sheet_se_pct | fmt(4) }} | {{ row.n }} |
+{% endfor %}
+
+The dated hand-off instead uses **Unify selection** through the public API. Counts change as follows (208/205 is loose and keeps its mask):
+
+| Ratio | Imported n | Unified n |
+|---|---:|---:|
+{% for row in v.selection %}| {{ row.ratio }} | {{ row.before }} | {{ row.after }} |
 {% endfor %}
 
 ## Geometric option

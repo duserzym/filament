@@ -51,3 +51,30 @@ def test_end_to_end_demo_is_reproducible():
     assert len(result["clipboard"]) == 9
     assert all(v["provenance_roundtrip"] for v in result["ages"]["runs"].values())
     assert (scratch / "settings.json").is_file() and "per_ratio" in markdown
+    import json
+
+    control = result['ages']['runs']['sheet_input']
+    assert 'dates' not in control
+    assert 'frozen per_ratio archive cannot be reduced' in control['reason']
+    for name in ('acquired', 'raw36', 'raw40', 'workbook40', 'repeat'):
+        row = result['rows'][name]
+        assert 'Selection Archive' not in row
+        provenance = json.loads(row['Pb Selection Provenance'])
+        assert provenance['strict_consistent']
+        assert provenance['parent'] and provenance['parent'] != provenance['reduction_version']
+        assert row['U Cycle Selection'] == 'shared'
+        assert set(result['ages']['runs'][name]['dates']) == {'206/238', '207/235', '207/206'}
+    assert result['rows']['sheet_input']['Selection Archive'].startswith('frozen per_ratio')
+    assert result['selection']['U'] == {
+        '238U/235U': {'old': 185, 'new': 176},
+        '233U/235U': {'old': 192, 'new': 176},
+        '238U/233U': {'old': 190, 'new': 176},
+    }
+    assert {ratio: counts['new'] for ratio, counts in result['selection']['Pb'].items()} == {
+        '206Pb/204Pb': 173, '206Pb/207Pb': 173, '206Pb/205Pb': 173,
+        '207Pb/205Pb': 173, '204Pb/205Pb': 173, '208Pb/205Pb': 216,
+    }
+    # Strict regeneration of all published scientific tables, labels and control
+    # refusal; only the measured timings section is nondeterministic.
+    published = (Path(__file__).resolve().parents[1] / 'docs/recalculation-demo.md').read_text()
+    assert markdown.split('## Reproducibility and timings')[0] == published.split('## Reproducibility and timings')[0]

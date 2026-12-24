@@ -65,9 +65,12 @@ def clean(value):
     return value
 
 
-def analysis(run, project):
+def analysis(run, project, *, unified=False):
     result = replay_project(_view(run, project), project)
     result.remember_legacy_masks()
+    if unified and result.frozen:
+        # Stable across regeneration, distinct for each route/parameter set.
+        result.unify_selection(version=f'walkthrough-unified-{result.run.reduction_parameters.sha256}')
     return result
 
 
@@ -179,8 +182,10 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
     pb, u = runs['Pb'], runs['U']
     params = as_acquired(pb)
     tau0 = params.daly_dead_time_ns
-    acquired = analysis(pb, projects['Pb'])
-    ua = analysis(u, projects['U'])
+    imported = analysis(pb, projects['Pb'])
+    acquired = analysis(pb, projects['Pb'], unified=True)
+    imported_u = analysis(u, projects['U'])
+    ua = analysis(u, projects['U'], unified=True)
     decoded = decode_raw(raw_folder(Path(pb.raw.path)), replace(params, route='raw'))
     chain = worked_chain(pb, params, decoded)
     method = next(raw_folder(Path(pb.raw.path)).glob('*.ief')).read_text(errors='replace')
@@ -192,7 +197,7 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
     setup, settings, _ = read_kd33_setup(sheet)
     def row(a):
         return fraction_row(Fraction('z1', pb=a, u=ua, timezone='America/Boise', **setup),
-                            PINNED_EXPORT_TIME, allow_legacy_per_ratio=True)
+                            PINNED_EXPORT_TIME)
     dcol = decoded.collectors.index('Multiplier')
     # Workbook acquired values are exactly the engine's cached acquired route;
     # raw values are intentionally kept separately for the evidence comparison.
@@ -214,13 +219,13 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
         for tick in range(250, 501):
             tau = tick / 10
             reduced = reprocess(pb, replace(params, daly_dead_time_ns=tau))
-            a = analysis(reduced, projects['Pb'])
+            a = analysis(reduced, projects['Pb'], unified=True)
             entry = {'tau': tau, 'ratios': summary(a)}
             payload['grid'].append(entry)
             p = tmp / f't{tick}.csv'; write_csv([row(a)], p); paths.append(p)
         for name, tau in (('raw36', tau0), ('raw40', 40.0)):
             reduced = reprocess(pb, replace(params, route='raw', daly_dead_time_ns=tau))
-            a = analysis(reduced, projects['Pb'])
+            a = analysis(reduced, projects['Pb'], unified=True)
             raw_runs[name] = reduced
             payload['raw'][name] = {'tau': tau, 'ratios': summary(a)}
             p = tmp/f'{name}.csv'; write_csv([row(a)], p); paths.append(p)
@@ -287,10 +292,10 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
     key = '206/207 D'
     st = acquired.stats(key)
     reject = legacy_two_sigma_rejections(pb.column(key))
-    mask_reject = np.flatnonzero(~acquired.included_for(key))
+    mask_reject = np.flatnonzero(~imported.included_for(key))
     refs = read_sheet_references(sheet.parent)
     stats_rows = []
-    for e, a in (('Pb', acquired), ('U', ua)):
+    for e, a in (('Pb', imported), ('U', imported_u)):
         for r, entry in a.mapping.ratios.items():
             s = a.stats(entry.key)
             ref = refs['KD33', 'z1', entry.key]
@@ -299,6 +304,13 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
     x, y, z = (float(u.column(str(m))[0]) for m in (265, 267, 270))
     oc = correct(x/y, z/y, as_acquired(u).oxide_r18)
     contract = row(acquired).values
+    handoff_rows = []
+    selection_rows = []
+    for before, after in ((imported, acquired), (imported_u, ua)):
+        for ratio, entry in after.mapping.ratios.items():
+            stat = after.stats(entry.key)
+            handoff_rows.append({'ratio': ratio, 'mean': stat.mean, 'se_pct': stat.se_pct})
+            selection_rows.append({'ratio': ratio, 'before': before.stats(entry.key).n_used, 'after': stat.n_used})
     # Explicit allowlist; never serialize row provenance wholesale.
     contract_view = {k: contract[k] for k in ('Contract', 'Pb Mean Statistic', 'U Mean Statistic',
                       'Pb Cycle Selection', 'U Cycle Selection', 'U Oxide Formula', 'U Oxide 18O/16O',
@@ -321,7 +333,7 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
                        'f208': float(pb.column('Pb208 S4 int')[0]), 'gain': float(pb.column('Faraday-Daly Gain')[0])},
               'ratios': {'cycles': cycles},
               'rejection': {'saved': len(mask_reject), 'single_pass': len(reject), 'same': bool(np.array_equal(mask_reject, reject)),
-                            'different': len(set(mask_reject)^set(reject)), 'used': st.n_used},
+                            'different': len(set(mask_reject)^set(reject)), 'used': imported.stats(key).n_used},
               'stats': {'rows': stats_rows, 'worked': st.to_dict(),
                         'blocks': {c: acquired.block_weighted_mean(key, c).to_dict() for c in ('standard', 'tripoli')},
                         'rho': acquired.correlation('206/205 D', '206/207 D').to_dict()},
@@ -331,7 +343,8 @@ def build_data(*, folder=None, sheet=None, age_repo=AGE_REPO):
                         'cached': float(u.column('238/235 oxide R18 0.00206')[0])},
               'fractionation': grain, 'spike': {'weight': setup['spike_weight_g'], 'pb_blank_pg': settings['lab_blanks']['Pb_blank_total'],
                                                 'u_blank_pg': settings['lab_blanks']['U_blank_total']},
-              'handoff': {'columns': contract_view, 'correlations': correlations},
+              'selection': selection_rows,
+              'handoff': {'rows': handoff_rows, 'columns': contract_view, 'correlations': correlations},
               'depth': {'tau0': tau0, 'tau1': 40.0, 'delta_ns': 40-tau0, 'minimum': 25.0, 'maximum': 50.0,
                         'step': .1, 'grid_count': len(payload['grid']), 'rates': rates, 'ratios': comparisons,
                         'dates': date_comparisons, 'constants': ages['constants'], 'pb_bound': PB_WORKBOOK_RTOL,

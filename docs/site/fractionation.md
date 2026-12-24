@@ -41,6 +41,8 @@ The factors correspond to the signed isotope mass separations. The docstring in 
 
 ## Worked example
 
+This worked chain uses the accepted unified selection described in the [overview](walkthrough.md).
+
 These values come from the calculated fraction **inside IDTIMS_UPbRPy's own process**:
 
 | Quantity | Value |

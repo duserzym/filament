@@ -1,7 +1,7 @@
 # Outlier rejection
 
 !!! abstract "In short"
-    An inclusion mask records which cycle values contribute to a result. Rejecting unusual values can change both the mean ratio and its error. We hold the saved masks fixed when changing dead time so selection changes do not obscure its effect.
+    An inclusion mask records which cycle values contribute to a result. Rejecting unusual values can change both the mean ratio and its error. We hold the accepted unified masks fixed when changing dead time so selection changes do not obscure its effect.
 
 A **cycle** is one complete pass through the measured masses. An inclusion **mask** marks each cycle value as included or excluded. An **outlier** is a value that a statistical rule identifies as unusually far from the others.
 
@@ -41,7 +41,7 @@ Where:
 
 For 206/207, the saved project excludes **{{ v.rejection.saved }}** cycles, leaving **{{ v.rejection.used }}**. A single legacy sigma pass starting from all positive workbook values excludes **{{ v.rejection.single_pass }}**. Do the masks match exactly? **{{ v.rejection.same | fmt }}**. Their symmetric difference contains **{{ v.rejection.different }}** cycle positions. Counts alone cannot establish how a saved mask was made.
 
-Tripoli's saved masks are **per ratio**. Ordinary filament export requires the same selection for the strict Pb group; loose ratios may differ with overlap/mismatch evidence. This keeps strict ratios and their joint uncertainty based on the same cycles. This walkthrough uses the legacy audit route. It retains each ratio's saved mask and labels that choice `per_ratio`. The interactive slider holds those masks fixed; it does not reject again at each dead time.
+Tripoli's saved masks are **per ratio**. Ordinary filament export requires the same selection for the strict Pb group; loose ratios may differ with overlap/mismatch evidence. This keeps strict ratios and their joint uncertainty based on the same cycles. The workbook comparison retains the **imported (frozen) selection**. Every dated example instead accepts **Unify selection** for the Pb and U projects through the public API, creating child reduction versions. Loose 208/205 keeps its own mask, so the full Pb row can still say `per_ratio` without being frozen. The interactive slider holds the unified masks fixed; it does not reject again at each dead time.
 
 In regular work, filament enforces one shared cycle selection across the linked Pb ratios as a deliberate upgrade over Tripoli. See [Shared cycle selection](shared-selection.md) for the exact group, how filters behave, and why it protects exported covariances.
 

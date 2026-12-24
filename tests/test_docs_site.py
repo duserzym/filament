@@ -78,7 +78,7 @@ def test_public_payload_has_no_source_metadata():
                 # Unknown text (including an operator name) cannot slip through
                 # just because it was not known when this test was written.
                 enums = {'Faraday-Daly Gain', 'arithmetic', 'idtims-fractions/1',
-                         'instrument', 'per_ratio', 'standard', 'tripoli', 'workbook'}
+                         'instrument', 'per_ratio', 'shared', 'standard', 'tripoli', 'workbook'}
                 isotope = r'\d{3}(?:Pb|U)?/\d{3}(?:Pb|U)?'
                 assert (x in enums or re.fullmatch(r'[0-9a-f]{64}', x)
                         or re.fullmatch(isotope + r'(?: F (?:H1|H2|average))?', x)
@@ -240,18 +240,26 @@ def test_read_only_engine_regeneration_and_worked_chains(tmp_path):
     assert float(np.max(np.abs(raw.values/r.values-1)))<=fresh_v['depth']['pb_bound']
     project=read_trip(folder/'KD33_z1_Pb.trip')
     a=replay_project(_view(r,project),project)
+    assert a.frozen
+    preview = a.unify_preview()
+    imported = replay_project(_view(r,project),project)
+    a.unify_selection(version='walkthrough-test')
+    assert not a.frozen and a.parent_reduction == imported.reduction_version
     for label in gen.LABELS:
         stat=a.stats(f'{label} D')
         expected=fresh_d['grid'][113]['ratios'][label]
         assert stat.mean==expected['mean']
         assert stat.se_pct==expected['se_pct']
         assert np.array_equal(a.included_for(f'{label} D'),fresh_d['masks'][label])
+    for key, stat in preview['after']['ratios'].items():
+        assert a.stats(key).n_used == stat['n']
+        assert a.stats(key).mean == stat['mean']
     from rawtims.parity import numeric_tolerance
     u=open_run(folder/'B1606_F15_KD33 z1 U-56137.xls')
     up=read_trip(folder/'KD33_z1_U_partial.trip')
     ua=replay_project(_view(u,up),up)
     for row in fresh_v['stats']['rows']:
-        selected=a if row['ratio'].endswith('Pb') else ua
+        selected=imported if row['ratio'].endswith('Pb') else ua
         label=selected.mapping.ratios[row['ratio']].key
         active=selected.column(label)[selected.column(label)>0]
         stat=selected.stats(label)
@@ -259,6 +267,19 @@ def test_read_only_engine_regeneration_and_worked_chains(tmp_path):
         assert stat.se_pct==row['se_pct']
         assert abs(row['mean']-row['sheet_mean'])<=numeric_tolerance(row['sheet_mean'],'mean',active,clipboard=True)
         assert abs(row['se_pct']-row['sheet_se_pct'])<=numeric_tolerance(row['sheet_se_pct'],'se_pct',active,clipboard=True)
+    ua.unify_selection(version='walkthrough-u-test')
+    for row in fresh_v['handoff']['rows']:
+        selected = a if row['ratio'].endswith('Pb') else ua
+        stat = selected.stats(selected.mapping.ratios[row['ratio']].key)
+        assert row['mean'] == stat.mean
+        assert row['se_pct'] == stat.se_pct
+    assert fresh_v['stats']['rho'] == a.correlation('206/205 D', '206/207 D').to_dict()
+    for row in fresh_v['selection']:
+        before = imported if row['ratio'].endswith('Pb') else replay_project(_view(u,up),up)
+        after = a if row['ratio'].endswith('Pb') else ua
+        key = after.mapping.ratios[row['ratio']].key
+        assert row['before'] == before.stats(key).n_used
+        assert row['after'] == after.stats(key).n_used
     # Compare numerical outputs only. No output contains identifying metadata,
     # including any analyst/operator values present in the original header.
     public=(tmp_path/'data/values.json').read_text()+(tmp_path/'javascripts/z1-data.js').read_text()

@@ -64,6 +64,8 @@ Where:
 
 ## Worked example
 
+The workbook comparison keeps the **imported (frozen) selection**. Every dated result and chemical worked chain uses accepted **Unify selection** children of the same Pb and U projects, created through the public API. The strict Pb group and the U group each take the union of rejections; loose 208/205 keeps its imported mask.
+
 The Pb run exports {{ v.overview.blocks }} blocks × {{ v.overview.per_block }} cycles = **{{ v.overview.cycles }} cycle rows**. The example's mean net Daly rate at mass 206 is {{ v.depth.rates['206'] | fmt('.0f') }} cps. Its much weaker mass-207 beam is {{ v.depth.rates['207'] | fmt('.0f') }} cps. That intensity difference is why their ratio is sensitive to dead time.
 
 !!! info "Who does which calculation?"

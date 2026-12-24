@@ -13,6 +13,8 @@
 
 **Changing the Daly dead time changes strong and weak beams by different amounts.** In the example zircon fraction (z1), increasing it from **{{ v.depth.tau0 | fmt(4) }} to {{ v.depth.tau1 | fmt(4) }} ns** raises measured 206/207 and 206/205, but lowers 207/205. After the age engine's chemical corrections, 206/238 becomes older while 207/235 and 207/206 become younger.
 
+All dated results use the accepted **Unify selection** children of the same imported Pb and U projects. The strict Pb ratios share the union of rejections; loose 208/205 keeps its imported mask. The [workbook comparison](means-errors.md) uses the imported (frozen) selection and needs no dates.
+
 We start with a recorded pulse, then compare two beams, then follow the ratio into the date calculation. **cps** means counts per second. A **scan**, or **integration**, is one timed reading. A **sequence** groups scans at one mass setting. **Peak hopping** changes settings; a **cycle** visits each setting once. A **block** groups cycles with shared background measurements.
 
 The **baseline** is the signal measured away from an isotope peak, at a **half-mass** setting between integer isotope masses. A **gross** rate includes that background. A **net** rate has it subtracted. An inclusion **mask** marks which cycle values contribute to a ratio. **%SE** is the standard error of the mean as a percentage of that mean.
@@ -166,13 +168,13 @@ q_i=\left.\frac{d\ln R_i}{d\tau}\right|_0
 
 Where:
 
-- \(i\): cycle index; \(K\): included cycles in the ratio's saved mask.
+- \(i\): cycle index; \(K\): included cycles in the ratio's accepted unified mask (the imported mask for loose 208/205).
 - \(D_{a,i},D_{b,i}\): old net numerator and denominator rates (cps); \(B_i\): acquired baseline (cps).
 - \(R_i,\bar R\): cycle ratio and its included-cycle mean (dimensionless).
 - \(q_i\): initial fractional ratio change per second of dead-time change (s⁻¹).
 - \(\Delta\tau\): dead-time change (s).
 
-The sum finds the change in the **arithmetic mean of included cycle ratios**. This differs from dividing average intensities. Each ratio uses its own saved mask. For 208/205, substitute Daly 206 for the numerator in \(q_i\), because the inverse gain supplies that beam.
+The sum finds the change in the **arithmetic mean of included cycle ratios**. This differs from dividing average intensities. The strict Pb ratios use their shared unified mask; loose 208/205 retains its imported mask. For 208/205, substitute Daly 206 for the numerator in \(q_i\), because the inverse gain supplies that beam.
 
 ### Worked ratio changes
 
@@ -207,7 +209,7 @@ Where:
 - \(D_{206},D_{205}\): net Daly rates (cps).
 - \(R\): ratio (dimensionless).
 
-The Faraday quotient stays fixed while Daly 206/205 changes. The **run mean** averages the included cycle ratios. Its percent change differs slightly from that of 206/205 because the Faraday quotient varies between cycles. The saved masks can also include different cycles.
+The Faraday quotient stays fixed while Daly 206/205 changes. The **run mean** averages the included cycle ratios. Its percent change differs slightly from that of 206/205 because the Faraday quotient varies between cycles. The loose 208/205 mask can also include different cycles from the strict group.
 
 ## Why the Pb/Pb date moves so much
 
@@ -247,7 +249,7 @@ These approximations explain the size and sign of the date shifts. Tracer subtra
 
 For the same percentage change in ratio, the Pb/Pb date moves **{{ v.depth.sensitivity_factor | fmt(3) }} times** farther than the 206/238 date. That is what a larger \(dt/d\ln R\) means. Looked at the other way round, the Pb/Pb ratio changes more slowly with age.
 
-This larger date response multiplies the larger ratio bias. Together they explain the observed age-shift factor of **{{ v.depth.age_shift_factor | fmt(3) }}**. U reduction, tracer settings, blank, mass fractionation and the saved masks stay fixed throughout this experiment. **Mass fractionation** is the instrument's mass-dependent preference for transmitting one isotope over another.
+This larger date response multiplies the larger ratio bias. Together they explain the observed age-shift factor of **{{ v.depth.age_shift_factor | fmt(3) }}**. U reduction, tracer settings, blank, mass fractionation and the accepted unified masks stay fixed throughout this experiment. **Mass fractionation** is the instrument's mass-dependent preference for transmitting one isotope over another.
 
 **In filament:** `rawtims.recalculation.AGE_WORKER` sends the fraction contracts to IDTIMS_UPbRPy. The documentation generator calculates only analytical sensitivities and comparisons; it never solves a date.
 
@@ -265,7 +267,7 @@ Dates and their two-sigma errors are **looked up from IDTIMS_UPbRPy**. The age e
 <button type="button" data-tau="{{ v.depth.tau0 }}">Acquired · {{ v.depth.tau0 | fmt(4) }} ns</button>
 <button type="button" data-tau="{{ v.depth.tau1 }}">Compare · {{ v.depth.tau1 | fmt(4) }} ns</button>
 <div class="table-scroll"><table><thead><tr><th>Ratio</th><th>Mean at τ</th><th>1σ %SE</th><th>Change (%)</th><th>First order (%)</th></tr></thead><tbody id="ratio-results"></tbody></table></div>
-<p><strong>Each cycle's change tracks its beam intensity.</strong> Each dot compares a cycle at the selected dead time with the same acquired cycle. The horizontal axis uses its acquired gross numerator-minus-denominator rate. Both ratios share the same first-order line, 100·x·Δτ (Δτ in seconds). Net background subtraction and higher-order terms explain small departures from that line. All cycles are shown; the means above still use the saved masks.</p>
+<p><strong>Each cycle's change tracks its beam intensity.</strong> Each dot compares a cycle at the selected dead time with the same acquired cycle. The horizontal axis uses its acquired gross numerator-minus-denominator rate. Both ratios share the same first-order line, 100·x·Δτ (Δτ in seconds). Net background subtraction and higher-order terms explain small departures from that line. All cycles are shown; the means above use the accepted unified masks.</p>
 <p id="change-status" role="status" aria-live="polite">Move the slider to see how each cycle changes.</p>
 <div id="change-plot" class="plot" role="img" aria-label="Per-cycle changes in 206/207 and 206/205 versus acquired gross rate difference"></div>
 <div id="cycle-plot" class="plot" role="img" aria-label="Cycle 206/207 ratios at acquired and selected dead time"></div>

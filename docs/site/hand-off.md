@@ -21,9 +21,11 @@ Where:
 
 ## Worked contract values
 
+These values use the accepted **Unify selection** children of the imported Pb and U projects. The strict Pb group shares the union of rejections; loose 208/205 keeps its imported mask. The [workbook comparison](means-errors.md) separately retains the imported (frozen) selection.
+
 | Contract ratio | Mean | 1σ %SE |
 |---|---:|---:|
-{% for row in v.stats.rows %}| {{ row.ratio }} | {{ row.mean | fmt(8) }} | {{ row.se_pct | fmt(4) }} |
+{% for row in v.handoff.rows %}| {{ row.ratio }} | {{ row.mean | fmt(8) }} | {{ row.se_pct | fmt(4) }} |
 {% endfor %}
 
 | Numerical reduction context | Value |
