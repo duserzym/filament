@@ -32,6 +32,9 @@ import xml.etree.ElementTree as ET
 
 from rawtims.branding import CACHE_DIR_NAME
 
+QUIET_LOAD_FRACTION = 0.4
+QUIET_WAIT_SECONDS = 600.0
+
 ROOT = Path(__file__).resolve().parents[1]
 DURATIONS = ROOT / "tests/durations.json"
 LAST_FULL = Path(tempfile.gettempdir()) / (f"{CACHE_DIR_NAME}-last-full-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12] + ".json")
@@ -376,7 +379,32 @@ def junit_results(path: Path) -> tuple[Counter, list[tuple[str, str]]]:
     return counts, failures
 
 
-def run_plan(plan: list[Chunk], workers: int, tier: str) -> int:
+def wait_for_quiet(limit: float, *, load=None, clock=time.monotonic, sleep=time.sleep) -> bool:
+    """Wait up to `limit` seconds for the one-minute load to fall to 40% of the cores.
+
+    Return whether the machine is quiet. The timing test runs either way, with
+    its limits unchanged, so a machine that never settles cannot hang the suite.
+    """
+    load = load or getattr(os, "getloadavg", None)
+    if load is None:  # Windows has no load average.
+        return True
+    target = QUIET_LOAD_FRACTION * (os.cpu_count() or 1)
+    start = clock()
+    current = load()[0]
+    if current > target and limit > 0:
+        print(f"Waiting up to {limit:.0f} s for a quiet machine: load {current:.1f}, target {target:.1f}.", flush=True)
+    while current > target:
+        left = limit - (clock() - start)
+        if left <= 0:
+            print(f"Machine still busy: load {current:.1f}, target {target:.1f}. A timing failure below may be load, not code.", flush=True)
+            return False
+        sleep(min(5, left))
+        current = load()[0]
+    print(f"Machine quiet: load {current:.1f}, waited {clock() - start:.0f} s.", flush=True)
+    return True
+
+
+def run_plan(plan: list[Chunk], workers: int, tier: str, quiet_wait: float = QUIET_WAIT_SECONDS) -> int:
     start = time.monotonic()
     folder = Path(tempfile.mkdtemp(prefix=f"{CACHE_DIR_NAME}-{tier}-"))
     env = environment()
@@ -444,6 +472,8 @@ def run_plan(plan: list[Chunk], workers: int, tier: str) -> int:
         for future in as_completed(futures):
             record(future.result())
     # Wall-clock UI latency checks need an idle machine, with assertions intact.
+    if any(chunk.isolated for chunk in plan):
+        wait_for_quiet(quiet_wait)
     for index, chunk in enumerate(plan):
         if chunk.isolated:
             print(f"Quiet phase: {' '.join(chunk.paths)}", flush=True)
@@ -503,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tier", choices=("quick", "full"), nargs="?")
     parser.add_argument("--workers", type=int, default=max(1, min(8, (os.cpu_count() or 1) - 4)))
+    parser.add_argument("--quiet-wait", type=float, default=QUIET_WAIT_SECONDS, metavar="SECONDS", help="longest wait for a quiet machine before the timing test (default: %(default)s; 0 disables)")
     parser.add_argument("--since", default="HEAD", help="git diff base for QUICK (default: HEAD)")
     parser.add_argument("--changed", nargs="+", metavar="FILE[:LINE|QUALNAME]", help="replace git discovery with synthetic changed files or targets")
     parser.add_argument("--list", action="store_true", help="print selection and chunks without running pytest")
@@ -539,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"chunk-{index}: {chunk.seconds:.1f} s expected: {' '.join(chunk.paths)} {' '.join(chunk.flags())}{' [quiet phase]' if chunk.isolated else ''}")
         print(f"{len(plan)} chunks on {args.workers} workers; {sum(c.seconds for c in plan):.1f} s expected test time.")
         return 0
-    return run_plan(plan, args.workers, args.tier)
+    return run_plan(plan, args.workers, args.tier, args.quiet_wait)
 
 
 if __name__ == "__main__":
